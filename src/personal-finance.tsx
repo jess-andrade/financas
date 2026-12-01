@@ -14,6 +14,7 @@ import type {Reminder} from './workspace-data';
 import {actualReceipts,bankBalance,savingSeries,sourceForecast,type IncomeData} from './income-model';
 import {IncomeReceiptEditor,SalaryComposition} from './personal-income';
 import {FinancialChart} from './financial-chart';
+import {BankConnections,FixedBills,ImportedTransactions,StatementImport} from './personal-integrations';
 
 const initialCategories=['Alimentação','Supermercado','Moradia','Transporte','Saúde','Educação','Lazer','Compras','Assinaturas','Viagens','Pets','Impostos e taxas','Outros'];
 const initialIcons=['food','cart','home','transport','health','education','leisure','cart','technology','travel','pet','tax','tag'];
@@ -34,16 +35,19 @@ export function ExpenseChart({data,titles,onCategory}:{data:Data;titles:Title[];
   let offset=0;
   return <div className="expense-chart">
     <svg viewBox="0 0 120 120" role="img" aria-label={'Distribuição dos gastos. Total '+brl(total)}>
+      <circle cx="60" cy="60" r="48" fill="none" stroke="var(--hover)" strokeWidth="12"/>
       {segments.map(({id,value,name},index)=>{
         const percent=value/total*100;
         const color=data.categories.find(c=>c.id===id)?.color??accents[index%accents.length];
-        const result=<circle key={id} cx="60" cy="60" r="48" fill="none" stroke={color} strokeWidth="15" pathLength="100"
-          strokeDasharray={percent+' '+(100-percent)} strokeDashoffset={-offset} transform="rotate(-90 60 60)" onClick={()=>onCategory(id)}>
+        const arc=segments.length>1?Math.max(0,percent-.65):percent;
+        const result=<circle className="expense-arc" key={id} cx="60" cy="60" r="48" fill="none" stroke={color} strokeWidth="12" pathLength="100"
+          strokeDasharray={arc+' '+(100-arc)} strokeDashoffset={-offset} transform="rotate(-90 60 60)" onClick={()=>onCategory(id)}>
           <title>{name} · {brl(value)} · {Math.round(percent)}%</title></circle>;
         offset+=percent;
         return result;
       })}
-      <text x="60" y="61" textAnchor="middle" className="expense-chart-total">{brl(total)}</text>
+      <text x="60" y="53" textAnchor="middle" className="expense-chart-caption">TOTAL</text>
+      <text x="60" y="69" textAnchor="middle" className="expense-chart-total">{brl(total)}</text>
     </svg>
     <div className="expense-legend">{segments.map(({id,name,value},i)=><button key={id} type="button" onClick={()=>onCategory(id)}>
       <i style={{background:data.categories.find(c=>c.id===id)?.color??accents[i%accents.length]}}/>
@@ -53,6 +57,7 @@ export function ExpenseChart({data,titles,onCategory}:{data:Data;titles:Title[];
 }
 
 export function Expenses({data,range,company,refresh,category,writable}:{data:Data;range:Range;company:string;refresh:()=>Promise<unknown>;category?:string;writable:boolean}){
+  const [section,setSection]=useState<'overview'|'transactions'|'fixed'|'bank'>(category==='bancos'?'bank':category==='fixas'?'fixed':'overview');
   const [search,setSearch]=useState(''),[filter,setFilter]=useState(category??''),[page,setPage]=useState(0);
   const [editor,setEditor]=useState<Title|'new'>(),[categoryEditor,setCategoryEditor]=useState<Category|'new'>();
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -127,7 +132,15 @@ export function Expenses({data,range,company,refresh,category,writable}:{data:Da
     catch(error){setError(errorText(error));}
   }
   const filterBy=(id:string)=>{setFilter(id);setPage(0);};
+  const tabs=<nav className="desk-tabs" aria-label="Meus gastos">{([['overview','Visão geral'],['transactions','Transações'],['fixed','Contas fixas'],['bank','Contas conectadas']] as const).map(([id,label])=><button className="text" key={id} aria-current={section===id?'page':undefined} onClick={()=>setSection(id)}>{label}</button>)}</nav>;
+  if(section==='fixed')return <>{tabs}<FixedBills {...{company,data,refresh,writable}}/></>;
+  if(section==='bank')return <>{tabs}<BankConnections company={company}/><StatementImport company={company} onDone={refresh}/><ImportedTransactions {...{company,data}}/></>;
+  if(section==='overview')return <>{tabs}<div className="summary-strip personal-kpis">{([
+    ['Total gasto',brl(totals.total)],['Gastos',totals.rows.length],['Sem categoria',totals.rows.filter(t=>!t.category_id).length],
+    ...(largest?[['Principal categoria',categoryLabel(data,largest[0])]]:[]),
+  ]).map(([label,value])=><div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div><Panel title="Distribuição por categoria"><ExpenseChart data={data} titles={totals.rows} onCategory={id=>{filterBy(id);setSection('transactions');}}/></Panel></>;
   return <>
+    {tabs}
     <div className="summary-strip personal-kpis">{([
       ['Total gasto',brl(totals.total)],['Gastos',totals.rows.length],['Sem categoria',totals.rows.filter(t=>!t.category_id).length],
       ...(largest?[['Principal categoria',categoryLabel(data,largest[0])]]:[]),
@@ -262,6 +275,7 @@ export function PersonalSummary({data,range,clock,dayStatuses,workweek,terms,dis
   const [saving,setSaving]=useState(false),[error,setError]=useState('');
   const [sourceReceipt,setSourceReceipt]=useState(false);
   const [showSalary,setShowSalary]=useState(false);
+  const [showMetrics,setShowMetrics]=useState(false);
   const expenses=realizedSpending(data.titles,range.start,range.end),economy=savings(data.moves,range.start,range.end);
   const month=range.end.slice(0,7)+'-01', term=payTermAt(terms,month);
   const forecasts=sourceForecast(income,month,data.work);
@@ -334,7 +348,9 @@ export function PersonalSummary({data,range,clock,dayStatuses,workweek,terms,dis
         else{setError('');setReceipt('salary');}
       }}>Confirmar salário</button>}
       <button className="secondary" onClick={()=>navigate('finance-ai/compra')}>Simular compra</button></div></div>
-    <div className="summary-strip personal-kpis summary-financial">{stats.map(([name,value,isMoney])=><div key={name}
+    <div id="summary-indicators" className="summary-strip personal-kpis summary-financial" data-expanded={showMetrics}>{stats.map(([name,value,isMoney])=><div key={name}
+      data-core={['Salário líquido previsto','Gastos do mês','Economia líquida','Saldo disponível'].includes(name)}
+      data-tone={name==='Gastos do mês'?'expense':name==='Economia líquida'?'savings':name==='Receitas realizadas'?'income':undefined}
       className={['Salário líquido previsto','Economia líquida','Saldo disponível'].includes(name)?'soft-glow':undefined}>
       {name==='Recebimentos extras'?<button className="text summary-drill" onClick={()=>setReceiptHistory(true)}><span>{name}</span>
         <strong>{value===null?'—':brl(value)}</strong></button>:
@@ -345,6 +361,8 @@ export function PersonalSummary({data,range,clock,dayStatuses,workweek,terms,dis
         {name==='Saldo disponível'&&value===null&&<small>Saldo inicial não informado</small>}
         {name==='Salário líquido previsto'&&value===null&&<small>Competência a configurar</small>}</>}
     </div>)}</div>
+    <button type="button" className="secondary summary-more" aria-expanded={showMetrics} aria-controls="summary-indicators"
+      onClick={()=>setShowMetrics(value=>!value)}>{showMetrics?'Mostrar menos indicadores':'Ver todos os indicadores'}</button>
     {showSalary&&<SalaryComposition forecasts={forecasts} onSettings={()=>navigate('perfil',month)}/>}
     <div className="personal-dashboard">
       <Panel title="Gastos por categoria" sub={previous.rows.length&&expenses.rows.length?'Mês anterior '+brl(previous.total):monthLabel(month)}>

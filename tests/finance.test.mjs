@@ -317,6 +317,43 @@ test('pastas e arquivos privados respeitam o espaço, e a criação de grupos es
   assert.equal(await row('select id from financas.custom_sheets where company_id=$1 and id=$2',[personal,sheet]),undefined);
 });
 
+test('competência compartilhada herda parâmetros sem copiar pagamentos e mantém override do calendário',async()=>{
+  await role(admin);
+  const personal=(await rpc('ensure_personal_workspace',[])).value;
+  const previous='2025-12-01', month='2026-01-01';
+  const {id}=await row("select id from financas.professionals where company_id=$1 and name='Luiz'",[company]);
+  const readPay=m=>row('select * from financas.routine_payroll_values where company_id=$1 and month=$2 and professional_id=$3',[company,m,id]);
+  const earlier=await readPay(previous);
+  await rpc('edit_routine_rate',[company,previous,id,'hourly',56,earlier.revision,false]);
+  await db.query('update financas.routine_payroll set inss=123,other=99 where company_id=$1 and month=$2 and professional_id=$3',[company,previous,id]);
+  await rpc('prepare_accounting_month',[company,month]);
+  let payroll=await readPay(month);
+  assert.equal(Number(payroll.hourly),56);
+  assert.equal(Number(payroll.inss),123);
+  assert.equal(Number(payroll.other),99);
+  assert.equal(payroll.effective_hours,null);
+  const recurring=await row("select inherited_from::text inherited,payment_id from financas.routine_expenses where company_id=$1 and month=$2 and label='Contabilidade'",[company,month]);
+  assert.deepEqual(recurring,{inherited:previous,payment_id:null});
+
+  const jornada=(day,exit_at='16:30')=>({day,status:'worked',entry_at:'07:30',exit_at,interval_minutes:60,notes:'Nota privada'});
+  await rpc('save_private_days',[personal,JSON.stringify([jornada('2026-01-07')])]);
+  assert.equal((await readPay(month)).work_origin,null);
+  await rpc('connect_payroll_calendar',[personal,company,month,true]);
+  payroll=await readPay(month);
+  assert.deepEqual([payroll.work_origin,Number(payroll.effective_days),Number(payroll.effective_hours),Number(payroll.gross)],['calendar',1,8,448]);
+  await db.query("update financas.routine_payroll set manual_days=2 where company_id=$1 and month=$2 and professional_id=$3",[company,month,id]);
+  await rpc('save_private_days',[personal,JSON.stringify([jornada('2026-01-08','17:30')])]);
+  payroll=await readPay(month);
+  assert.deepEqual([payroll.work_origin,Number(payroll.effective_hours),Number(payroll.calendar_hours)],['manual',2*Number(payroll.daily_hours),17]);
+  await db.query('update financas.routine_payroll set manual_days=null where company_id=$1 and month=$2 and professional_id=$3',[company,month,id]);
+  assert.equal(Number((await readPay(month)).effective_hours),17);
+  await rpc('connect_payroll_calendar',[personal,company,month,false]);
+  assert.equal((await readPay(month)).calendar_hours,null);
+  await role(other);
+  await assert.rejects(rpc('connect_payroll_calendar',[personal,company,month,true]),/indisponível/);
+  assert.equal((await row('select count(*)::int as n from financas.work_values where company_id=$1',[personal])).n,0);
+});
+
 test('gastos sem data e receitas extras são realizados e têm isolamento',async()=>{
   await role(admin);
   const personal=(await rpc('ensure_personal_workspace',[])).value;
@@ -394,3 +431,80 @@ test('provisionamento administrativo cria apenas espaço pessoal, é idempotente
   assert.equal((await row('select count(*)::int n from financas.title_balances')).n,0);
 });
 
+test('valor da hora pessoal é herdado, recalcula jornadas e mantém o histórico e termos independentes',async()=>{
+  await role(admin);
+  const personal=(await rpc('ensure_personal_workspace',[])).value;
+  const source=crypto.randomUUID(), february='2026-02-01';
+  const terms={effective:'2026-02-01',mode:'hourly',hourly:40,fixed_deduction:12,percent_deduction:0,
+    interval_months:1,start_time:'08:00',end_time:'17:00',break_minutes:60,weekdays:62};
+  await rpc('save_income_source',[personal,source,{name:'Hora de teste',starts_on:february,active:true},terms]);
+  await rpc('save_hourly_month',[personal,source,'2026-03-01',60]);
+  await db.query("update financas.income_terms set fixed_deduction=25 where company_id=$1 and source_id=$2 and month_only",[personal,source]);
+  const term=day=>row('select hourly,fixed_deduction from financas.income_term_for_day($1,$2,$3)',[personal,source,day]);
+  assert.deepEqual(Object.values(await term('2026-02-15')).map(Number),[40,12]);
+  assert.deepEqual(Object.values(await term('2026-03-15')).map(Number),[60,25]);
+  assert.deepEqual(Object.values(await term('2026-04-15')).map(Number),[60,12]);
+  await rpc('save_income_days',[personal,source,[{day:'2026-04-05',status:'worked',entry_at:'08:00',exit_at:'17:00',interval_minutes:60}]]);
+  assert.equal(Number((await row("select gross from financas.work_values where company_id=$1 and day='2026-04-05'",[personal])).gross),480);
+  await rpc('save_income_months',[personal,source,['2026-04-01'],{hourly:55}]);
+  assert.equal(Number((await term('2026-04-15')).hourly),55);
+  await rpc('save_income_months',[personal,source,['2026-05-01'],{fixed_deduction:10}]);
+  await rpc('save_hourly_month',[personal,source,'2026-04-01',57]);
+  assert.deepEqual(Object.values(await term('2026-05-15')).map(Number),[57,10]);
+  await role(other);
+  await assert.rejects(rpc('save_hourly_month',[personal,source,'2026-04-01',99]),/indisponível/);
+});
+
+
+test('vínculo contínuo recalcula meses novos e a revogação interrompe o compartilhamento',async()=>{
+  await role(admin);
+  const personal=(await rpc('ensure_personal_workspace',[])).value;
+  const person=(await row("select id from financas.professionals where company_id=$1 and name='Luiz'",[company])).id;
+  const status=m=>row('select calendar_enabled,calendar_hours from financas.routine_payroll where company_id=$1 and professional_id=$2 and month=$3',[company,person,m]);
+  await rpc('connect_future_payroll',[personal,company,'2026-01-01',true]);
+  await rpc('save_private_days',[personal,JSON.stringify([{day:'2026-11-03',status:'worked',entry_at:'07:30',exit_at:'16:30',interval_minutes:60,notes:''}])]);
+  await rpc('prepare_accounting_month',[company,'2026-11-01']);
+  assert.equal(Number((await status('2026-11-01')).calendar_hours),8);
+  const inherited=await row("select inherited_from::text source,hourly,business from financas.routine_payroll_values where company_id=$1 and professional_id=$2 and month='2026-11-01'",[company,person]);
+  assert.equal(inherited.source,'2026-10-01');
+  assert.equal(Number(inherited.hourly),45);
+  assert.equal(Number(inherited.business),250);
+  await rpc('connect_future_payroll',[personal,company,'2026-01-01',false]);
+  assert.deepEqual(await status('2026-11-01'),{calendar_enabled:false,calendar_hours:null});
+  await role(other);
+  assert.equal((await row('select count(*)::int n from financas.payroll_calendar_links')).n,0);
+  await assert.rejects(rpc('connect_future_payroll',[personal,company,'2026-01-01',true]),/indisponível/);
+});
+
+test('obrigação anual só vence no mês cadastrado e atribui o pagador uma única vez',async()=>{
+  await role(admin);
+  const month='2026-11-01';
+  const person=(await row("select id from financas.professionals where company_id=$1 and name='Luiz'",[company])).id;
+  const account=(await row("select id from financas.accounts where company_id=$1 and name='Conta rotina'",[company])).id;
+  await rpc('register_routine_bill',[company,month,'Licença anual para teste',85,'Referência municipal','annual']);
+  const bills=()=>row("select id,payment_id,payer_id from financas.routine_expenses where company_id=$1 and month=$2 and label='Licença anual para teste'",[company,month]);
+  const bill=await bills();
+  await db.query('update financas.routine_months set accounts_checked=true where company_id=$1 and month=$2',[company,month]);
+  const tx=(await rpc('pay_bill_with_payer',[company,bill.id,account,month,person])).value;
+  assert.equal((await rpc('pay_bill_with_payer',[company,bill.id,account,month,null])).value,tx);
+  assert.equal((await bills()).payer_id,person);
+  assert.equal((await row('select accounts_checked from financas.routine_months where company_id=$1 and month=$2',[company,month])).accounts_checked,false);
+  assert.equal((await row("select count(*)::int n from financas.routine_expenses where label='Licença anual para teste' and month='2026-12-01'")).n,0);
+  await rpc('undo_routine_expense',[company,bill.id,month,'Correção do pagador']);
+  assert.equal((await bills()).payer_id,null);
+  await db.query('insert into financas.routine_contribution_plans(company_id,month,professional_id,amount) values($1,$2,$3,321) on conflict(company_id,month,professional_id) do update set amount=321',[company,month,person]);
+  await rpc('prepare_accounting_month',[company,'2027-01-01']);
+  assert.equal(Number((await row("select amount from financas.routine_contribution_plans where company_id=$1 and professional_id=$2 and month='2027-01-01'",[company,person])).amount),321);
+});
+
+test('preferência da IA persiste por titular e provedor e aceita revogação',async()=>{
+  await role(admin);
+  const personal=(await rpc('ensure_personal_workspace',[])).value;
+  for(const provider of ['groq','gemini','openai',null]){
+    await rpc('set_ai_preference',[personal,provider]);
+    const pref=await row('select consented_provider,external_processing_enabled from financas.ai_preferences where company_id=$1',[personal]);
+    assert.deepEqual(pref,{consented_provider:provider,external_processing_enabled:provider!==null});
+  }
+  await role(other);
+  await assert.rejects(rpc('set_ai_preference',[personal,'openai']),/row-level security/);
+});

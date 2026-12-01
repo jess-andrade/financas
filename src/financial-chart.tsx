@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useId,useRef,useState} from 'react';
 import {brl,today} from './data';
 import {Empty} from './ui';
 
@@ -14,6 +14,7 @@ export function FinancialChart({rows,labels,palette,line=false,compact=false,mar
   rows:Point[];labels:string[];palette?:Series[];line?:boolean;compact?:boolean;mark?:string;onMonth?:(month:string)=>void;
 }){
   const host=useRef<HTMLDivElement>(null);
+  const gradientId=useId();
   const [width,setWidth]=useState(480),[hover,setHover]=useState<number>(),[hidden,setHidden]=useState<string[]>([]);
   useEffect(()=>{
     if(!host.current)return;
@@ -24,16 +25,21 @@ export function FinancialChart({rows,labels,palette,line=false,compact=false,mar
   const active=labels.flatMap((label,index)=>hidden.includes(label)?[]:[index]);
   const values=rows.flatMap(row=>active.flatMap(i=>row.values[i]==null?[]:[row.values[i]!]));
   const hue=(i:number)=>color((palette??['savings','expense','extra'])[i]??'gross');
-  const w=Math.max(156,width),h=compact?175:278,top=13,bottom=h-30,left=w<330?55:76;
+  const w=Math.max(156,width),h=compact?(w<400?168:186):(w<490?218:312),top=16,bottom=h-33,left=w<330?57:78;
   const min=Math.min(0,...values),max=Math.max(min===0?1:0,...values),span=max-min;
   const y=(v:number)=>bottom-(v-min)/span*(bottom-top);
   const slot=(w-left-14)/Math.max(1,rows.length), x=(i:number)=>left+slot*(i+.5);
   const bar=Math.min(34,Math.max(1,(slot-5)/Math.max(1,active.length)));
   const selected=hover===undefined?undefined:rows[hover];
+  const area=active.length===1&&line&&rows.every(row=>row.values[active[0]]!=null);
   const step=Math.max(1,Math.ceil(rows.length/Math.max(1,Math.floor((w-left)/39))));
   return <div className={'financial-chart'+(compact?' chart-compact':' chart-full')} ref={host} onMouseLeave={()=>setHover(undefined)}>
     {values.length?<div className="chart-canvas">
       <svg viewBox={'0 0 '+w+' '+h} role="group" aria-label={labels.join(', ')}>
+        <defs>{active.map(i=><linearGradient key={i} id={gradientId+i} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0%" stopColor={hue(i)} stopOpacity={area ? .25 : 1}/>
+          <stop offset="100%" stopColor={hue(i)} stopOpacity={area ? .02 : .64}/>
+        </linearGradient>)}</defs>
         {[max,(max+min)/2,min,0].filter((v,i,a)=>a.indexOf(v)===i).map(v=><g key={v}>
           <line x1={left-3} x2={w-9} y1={y(v)} y2={y(v)} className={v===0?'chart-baseline':'chart-grid'}/>
           <text x={left-7} y={y(v)+4} textAnchor="end">{shortMoney.format(v)}</text></g>)}
@@ -44,23 +50,26 @@ export function FinancialChart({rows,labels,palette,line=false,compact=false,mar
             if(value==null){pen=false;return '';}
             const command=(pen?'L':'M')+x(i)+' '+y(value);pen=true;return command;
           }).join(' ');
-          return <path key={labels[j]} d={path} stroke={hue(j)} fill="none" strokeWidth={2.5}/>;
+          return <g key={labels[j]}>
+            {area&&<path d={path+' L'+x(rows.length-1)+' '+y(0)+' L'+x(0)+' '+y(0)+' Z'} fill={'url(#'+gradientId+j+')'}/>}
+            <path d={path} stroke={hue(j)} fill="none" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round"/>
+          </g>;
         })}
         {rows.map((row,i)=>{
           const current=row.month.startsWith(mark),focus=hover===i,label=datetime.format(labelDate(row.month));
           return <g key={row.month} className={current?'chart-current':undefined} tabIndex={0} role={onMonth?'button':undefined}
             aria-label={label+' · '+active.map(j=>labels[j]+' '+(row.values[j]==null?'sem registro':brl(row.values[j]!))).join(', ')}
             onMouseEnter={()=>setHover(i)} onFocus={()=>setHover(i)} onBlur={()=>setHover(undefined)}
-            onClick={onMonth?()=>onMonth(row.month):undefined} onKeyDown={e=>{
+            onClick={()=>onMonth?onMonth(row.month):setHover(hover===i?undefined:i)} onKeyDown={e=>{
               if(onMonth&&(e.key==='Enter'||e.key===' ')){e.preventDefault();onMonth(row.month);}
             }}>
-            {(focus||current)&&<rect x={x(i)-slot/2} y={top} width={slot} height={bottom-top} rx={4} fill="var(--accent-soft)" opacity={focus?.75:.32}/>}
+            {(focus||current)&&<rect x={x(i)-slot/2} y={top} width={slot} height={bottom-top} rx={5} className="chart-selected" opacity={focus?.64:.38}/>}
             {active.map((j,position)=>{
               const value=row.values[j];if(value==null)return null;
               const fill=hue(j);
-              return line?<circle key={j} cx={x(i)} cy={y(value)} r={focus?4:2.8} fill={fill}/>:
+              return line?<circle key={j} cx={x(i)} cy={y(value)} r={focus?4.8:3.3} fill={fill} stroke="var(--panel)" strokeWidth={1.5}/>:
                 <rect key={j} x={x(i)+(position-active.length/2)*bar} y={Math.min(y(0),y(value))-(value===0?1:0)}
-                  width={Math.max(1,bar-2)} height={Math.max(2,Math.abs(y(0)-y(value)))} rx={3} fill={fill}/>;
+                  width={Math.max(1,bar-2)} height={Math.max(2,Math.abs(y(0)-y(value)))} rx={4} fill={'url(#'+gradientId+j+')'}/>;
             })}
             <rect x={x(i)-slot/2} y={top} width={slot} height={h-top} fill="transparent"/>
             {(current||i%step===0&&!rows.some((other,j)=>Math.abs(j-i)<step&&j!==i&&other.month.startsWith(mark)))&&

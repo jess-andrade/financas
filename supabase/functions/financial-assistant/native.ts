@@ -1,5 +1,6 @@
 import {accountingRules,calculateSalary,type SalaryDeduction} from './salary.ts';
 import {holidayName,worksOnHoliday,type PersonalHoliday} from './holidays.ts';
+import {effectiveIncomeTerm} from './hourly.ts';
 type Row=Record<string,unknown>;
 export type Snapshot={accounts:Row[];reserves:Row[];titles:Row[];categories:Row[];payTerms?:Row[];work?:Row[];movements?:Row[];cash?:Row[];
   openings?:Row[];incomeSources?:Row[];incomeTerms?:Row[];incomeHistory?:Row[];reminders?:Row[];accounting?:Row[];
@@ -30,25 +31,12 @@ function plannedAgenda(reminders:Row[],from:string,until:string){
   },0);
 }
 
-export function nativeAnswer(message:string,data:Snapshot){
-  const query=message.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
-  const month=currentMonth();
-  const open=data.titles.filter(x=>x.status!=='cancelled'&&Number(x.outstanding)>0);
-  const income=data.titles.filter(x=>x.direction==='in'&&String(x.competence).startsWith(month)&&x.status!=='cancelled');
-  const expenses=data.titles.filter(x=>x.direction==='out'&&String(x.competence).startsWith(month)&&x.status!=='cancelled');
-  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Bahia'}).format(new Date());
-  const realized=data.titles.filter(x=>x.status!=='cancelled'&&String(x.due)<=day&&['personal_expense','personal_extra','personal_salary','income_recurring','income_variable'].includes(String(x.origin)));
-  const activeAccounts=data.accounts.filter(x=>x.active!==false);
-  const openingIds=new Set((data.openings??[]).map(x=>x.destination_id));
-  const hasBalance=activeAccounts.length>0&&activeAccounts.every(x=>openingIds.has(x.id));
-  const cash=total(activeAccounts,'balance');
-  const end=new Date(Date.UTC(Number(day.slice(0,4)),Number(day.slice(5,7)),0)).toISOString().slice(0,10);
-  const agendaPending=plannedAgenda(data.reminders??[],day,end);
-  const futureSources=(data.incomeSources??[]).filter(s=>s.active&&String(s.starts_on)<=end&&(!s.ends_on||String(s.ends_on)>=month+'-01'))
+export function salaryForecast(data:Snapshot,month=currentMonth()){
+  const end=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10);
+  return (data.incomeSources??[]).filter(s=>s.active&&String(s.starts_on)<=end&&(!s.ends_on||String(s.ends_on)>=month+'-01'))
     .flatMap(source=>{
-      const terms=(data.incomeTerms??[]).filter(term=>term.source_id===source.id&&(!term.month_only||String(term.effective).startsWith(month)))
-        .sort((a,b)=>Number(Boolean(b.month_only))-Number(Boolean(a.month_only))||String(b.effective).localeCompare(String(a.effective)));
-      const forDay=(date:string)=>terms.find(term=>String(term.effective)<=date);
+      const terms=(data.incomeTerms??[]).filter(term=>term.source_id===source.id);
+      const forDay=(date:string)=>effectiveIncomeTerm(terms,source.id,date)?.term;
       const t=forDay(end);
       if(!t)return [];
       const distance=(Number(month.slice(0,4))-Number(String(t.effective).slice(0,4)))*12+
@@ -73,8 +61,25 @@ export function nativeAnswer(message:string,data:Snapshot){
         }
       }
       const net=t.net!=null?Number(t.net):calculateSalary(gross,configured,month+'-01').net;
-      return [{source,net}];
+      return [{source:String(source.name??'Fonte'),gross,net,hourly:t.hourly==null?null:Number(t.hourly)}];
     });
+}
+
+export function nativeAnswer(message:string,data:Snapshot){
+  const query=message.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
+  const month=currentMonth();
+  const open=data.titles.filter(x=>x.status!=='cancelled'&&Number(x.outstanding)>0);
+  const income=data.titles.filter(x=>x.direction==='in'&&String(x.competence).startsWith(month)&&x.status!=='cancelled');
+  const expenses=data.titles.filter(x=>x.direction==='out'&&String(x.competence).startsWith(month)&&x.status!=='cancelled');
+  const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Bahia'}).format(new Date());
+  const realized=data.titles.filter(x=>x.status!=='cancelled'&&String(x.due)<=day&&['personal_expense','personal_extra','personal_salary','income_recurring','income_variable'].includes(String(x.origin)));
+  const activeAccounts=data.accounts.filter(x=>x.active!==false);
+  const openingIds=new Set((data.openings??[]).map(x=>x.destination_id));
+  const hasBalance=activeAccounts.length>0&&activeAccounts.every(x=>openingIds.has(x.id));
+  const cash=total(activeAccounts,'balance');
+  const end=new Date(Date.UTC(Number(day.slice(0,4)),Number(day.slice(5,7)),0)).toISOString().slice(0,10);
+  const agendaPending=plannedAgenda(data.reminders??[],day,end);
+  const futureSources=salaryForecast(data,month);
   const netProjected=futureSources.length&&futureSources.every(s=>s.net!==null)?futureSources.reduce((n,s)=>n+Number(s.net),0):null;
   const historic=new Map<string,number>();
   for(const row of data.incomeHistory??[]){

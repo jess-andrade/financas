@@ -3,6 +3,7 @@ import {centsTotal,dueInMonth,savings} from './personal-finance-model.ts';
 import type {Range} from './ui';
 import {holidayName,worksOnHoliday,type PersonalHoliday} from './holidays.ts';
 import {accountingRules,calculateSalary,shiftGross,type SalaryDeduction} from '../supabase/functions/financial-assistant/salary.ts';
+import {effectiveIncomeTerm} from '../supabase/functions/financial-assistant/hourly.ts';
 
 type Money=number|string;
 export type IncomeSource={id:string;company_id:string;name:string;starts_on:string;ends_on:string|null;active:boolean;import_key?:string|null;
@@ -10,7 +11,7 @@ export type IncomeSource={id:string;company_id:string;name:string;starts_on:stri
 export type IncomeTerm={source_id:string;effective:string;mode:'fixed'|'hourly'|'variable'|'recurring';gross:Money|null;net:Money|null;
   hourly:Money|null;overtime:Money|null;fixed_deduction:Money;percent_deduction:Money;payday:number|null;interval_months:number;
   start_time:string|null;end_time:string|null;break_minutes:number|null;weekdays:number|null;month_only?:boolean;deduction_rules?:SalaryDeduction[];
-  deduction_origin?:'manual'|'historical_estimate';override_shared?:boolean};
+  deduction_origin?:'manual'|'historical_estimate';override_shared?:boolean;carry_hourly?:boolean|null};
 export type IncomeHistory={source_id:string;competence:string;gross:Money|null;net:Money|null;hourly:Money|null;
   deductions:Record<string,number>;origin:string;note:string;revision:number};
 export type SharedSalary={source_id:string;competence:string;gross:Money|null;net:Money|null;hourly:Money;hours:Money|null;tax:Money|null;
@@ -29,15 +30,16 @@ export const monthEnd=(day:string)=>new Date(Date.parse(atMonth(day,1))-dayMs).t
 export const monthsIn=(range:Range)=>Array.from({length:Math.max(0,Math.min(120,monthDiff(range.start,range.end)+1))},(_,i)=>atMonth(range.start,i));
 export const pastMonths=(month:string,count:number):Range=>({start:atMonth(month,1-count),end:monthEnd(month)});
 const monthDiff=(a:string,b:string)=>(Number(b.slice(0,4))-Number(a.slice(0,4)))*12+Number(b.slice(5,7))-Number(a.slice(5,7));
-export const termAt=(data:IncomeData,id:string,day:string)=>data.terms.filter(t=>t.source_id===id&&t.effective<=day&&(!t.month_only||t.effective.slice(0,7)===day.slice(0,7)))
-  .sort((a,b)=>Number(Boolean(b.month_only))-Number(Boolean(a.month_only))||b.effective.localeCompare(a.effective))[0];
+export const termAt=(data:IncomeData,id:string,day:string)=>effectiveIncomeTerm(data.terms,id,day)?.term;
 const minutes=(time:string)=>Number(time.slice(0,2))*60+Number(time.slice(3,5));
 
 export function sourceForecast(income:IncomeData,month:string,work:Work[]=[]){
   const end=monthEnd(month);
   return income.sources.filter(s=>s.active&&s.starts_on<=end&&(!s.ends_on||s.ends_on>=month)).flatMap(source=>{
-    const term=termAt(income,source.id,end);
-    if(!term||(term.mode==='recurring'&&monthDiff(term.effective,month)%term.interval_months!==0))return [];
+    const resolved=effectiveIncomeTerm(income.terms,source.id,end);
+    if(!resolved)return [];
+    const {term,rateMonth}=resolved;
+    if(term.mode==='recurring'&&monthDiff(term.effective,month)%term.interval_months!==0)return [];
     const hourly=term.mode==='hourly';
     const start=source.starts_on>month?source.starts_on:month;
     const last=source.ends_on&&source.ends_on<end?source.ends_on:end;
@@ -68,7 +70,7 @@ export function sourceForecast(income:IncomeData,month:string,work:Work[]=[]){
     const net=asNumber(term.net)??projected.net;
     const origin=usingShared?'Contabilidade':term.deduction_origin==='historical_estimate'?'Premissa histórica':'Configuração manual';
     const day=term.payday?dueInMonth(month.slice(0,8)+String(term.payday).padStart(2,'0'),0):null;
-    return [{source,term,gross:projected.gross,net,hours,day,projected,recorded,shared,origin}];
+    return [{source,term,rateMonth,gross:projected.gross,net,hours,day,projected,recorded,shared,origin}];
   });
 }
 

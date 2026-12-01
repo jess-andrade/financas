@@ -4,9 +4,7 @@ import {fmtDate} from './data';
 
 export type Range={start:string;end:string};
 export const inRange=(date:string,range:Range)=>date>=range.start&&date<=range.end;
-export function Brand(){return <div className="brand"><span className="brand-symbol"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-  <path d="M5 18V6h14M10 18V11h8M15 18v-3h3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-  </svg></span><div><strong>Finance</strong></div></div>;}
+export function Brand(){return <div className="brand"><img className="brand-logo" src="/finance.svg" alt="" width="35" height="35"/><strong>Finance</strong></div>;}
 export function Empty({title='Nada por aqui ainda',children}:{title?:string;children?:ReactNode}){
   return <div className="empty"><span><Inbox size={21}/></span><strong>{title}</strong>{children&&<p>{children}</p>}</div>;
 }

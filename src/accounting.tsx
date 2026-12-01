@@ -11,6 +11,7 @@ import type {Open} from './desk';
 import {pendingEdit} from './edit-state';
 import {AnnualDashboard} from './annual-dashboard';
 import {exportCsv,exportXlsx,type ExportCell} from './finance-export';
+import {MonthStatus} from './monthly-rate';
 
 const amount=(n:number|null)=>n===null?'—':brl(n);
 const numeric=(value:unknown)=>{const text=String(value??'').trim();return text?(Number(text.includes(',')?text.replaceAll('.','').replace(',','.'):text)):null;};
@@ -20,7 +21,8 @@ const paid=<span className="paid-mark"><Check size={15}/> Pago</span>;
 const pending=<span className="waiting-mark">Pendente</span>;
 type Context={config:RoutineConfig;month:string;setMonth:(v:string)=>void;section:string;data:Data;history:History[];
   member:Member;historyCtx:HistoryContext;open:Open;gotoMonth:(v:string)=>void;refresh:()=>void};
-type Overlay={kind:'payroll';person:MonthlyPerson}|{kind:'expense'}|{kind:'payment';expense:RoutineExpense;undo?:boolean}
+type PayrollBasis='hours'|'days'|'gross';
+type Overlay={kind:'payroll';person:MonthlyPerson;basis?:PayrollBasis}|{kind:'expense';expense?:RoutineExpense}|{kind:'payment';expense:RoutineExpense;undo?:boolean}
   |{kind:'deposit';box:string;value:number|null;undo?:boolean;month:string}
   |{kind:'contribution';person:MonthlyPerson;source:'bonus'|'expense';value:number|null;confirmed?:Contribution}
   |{kind:'withdrawal';box:string;year:number};
@@ -40,7 +42,7 @@ function InlineNumber({value,onSave,placeholder='—',allowCarry=false,label='Va
     finally{inFlight.current=false;}
   }
   return <div className="inline-edit">
-    <input className={'inline-money'+(requiredMissing?' missing-required':'')} title={requiredMissing?'Informe as horas, os dias ou o bruto deste mês.':undefined}
+    <input className={'inline-money'+(requiredMissing?' missing-required':'')} title={requiredMissing?'Informe as horas, os dias ou o bruto deste mês.':label+' · '+(value??placeholder)}
       aria-label={label+(requiredMissing?' (preenchimento pendente)':'')} inputMode="decimal" placeholder={placeholder} readOnly={status==='Salvando…'}
       value={draft??(value===null?'':String(value))}
       onChange={e=>{setDraft(e.target.value);setStatus('');setFailure('');pendingEdit(key.current,true);}} onBlur={e=>{if(!e.currentTarget.parentElement?.contains(e.relatedTarget))void commit();}}
@@ -60,13 +62,14 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
   const [celebration,setCelebration]=useState<number>(),[withdrawValue,setWithdrawValue]=useState('');
   const exists=q.data?.months.some(r=>r.month===month);
   const known=history.some(r=>r.competence===month&&r.kind==='payroll');
+  const automatic=['mes','contas'].includes(section)&&month<=shifted(today().slice(0,7)+'-01',12);
   useEffect(()=>{
-    if(!q.data||exists||known||!writable||month!==today().slice(0,7)+'-01')return;
+    if(!q.data||exists||known||!writable||!automatic)return;
     let running=true;
     void result(db.rpc('prepare_accounting_month',{c,m:month})).then(()=>{if(running)void q.refetch();})
       .catch(e=>{if(running)setError(e instanceof Error?e.message:'Não foi possível preparar o mês.');});
     return ()=>{running=false;};
-  },[c,month,exists,known,writable,!!q.data]);
+  },[c,month,exists,known,writable,automatic,!!q.data]);
   if(q.error)return <p className="error" role="alert">{q.error.message}</p>;
   if(!q.data)return <div className="skeleton" role="status" aria-label="Carregando contabilidade"/>;
   const routine=q.data, report=periodFigures(data,routine,history,month);
@@ -76,6 +79,11 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
     ...routine.payroll.filter(r=>r.gross!==null).map(r=>r.month),...data.payroll.map(r=>r.month),
   ])].filter(m=>m<=month).sort().map(m=>({m,...periodFigures(data,routine,history,m)})).at(-1);
   const people=report.people, currentMonth=routine.months.find(r=>r.month===month);
+  const deductionState=people.some(({record})=>{
+    if(!record?.inherited_from)return false;
+    const previous=routine.payroll.find(p=>p.professional_id===record.professional_id&&p.month===record.inherited_from);
+    return previous&&(['inss','business','bonus','other','tax_rate'] as const).some(key=>Number(previous[key])!==Number(record[key]));
+  })?'edited':'inherited';
   async function downloadAccounting(format:'csv'|'xlsx'){
     const label='Contabilidade - '+(section==='anual'||section==='historico'?year:month.slice(0,7));
     const empty=()=>Array<ExportCell>(6).fill(null);
@@ -129,6 +137,7 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
     const plan=routine.plans.find(x=>x.professional_id===person?.id&&x.month===m);
     if(plan)return Number(plan.amount);
     return moneyNumber(values.find(r=>person&&r.label.toLowerCase().endsWith(person.name.toLowerCase()))?.amount)
+      ??periodFigures(data,routine,history,m).people.find(p=>p.id===person?.id)?.planned.bonus
       ??moneyNumber(data.reserves.find(r=>r.id===box)?.monthly);
   };
   async function save(run:()=>Promise<void>,close=false){
@@ -174,14 +183,20 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
         const record=overlay.person.record;
         if(!record||value===null||value<=0)throw new Error('Informe um valor maior que zero.');
         const basis=form.get('basis');
-        await changePay(record,basis==='gross'?{gross_input:value,hours:null}:{gross_input:null,hours:basis==='days'?value*Number(record.daily_hours):value});
+        await changePay(record,{gross_input:basis==='gross'?value:null,hours:basis==='hours'?value:null,manual_days:basis==='days'?value:null});
       }else if(overlay.kind==='expense'){
         if(value===null||value<=0)throw new Error('Informe um valor maior que zero.');
         if(!exists)await result(db.rpc('prepare_accounting_month',{c,m:month}));
-        await result(db.from('routine_expenses').insert({company_id:c,month,label:String(form.get('label')).trim(),amount:value,notes:String(form.get('notes')??'')}));
+        const fields={label:String(form.get('label')).trim(),amount:value,notes:String(form.get('notes')??'')};
+        if(overlay.expense){
+          const updated=await result(db.from('routine_expenses').update(fields).eq('company_id',c).eq('id',overlay.expense.id)
+            .eq('revision',overlay.expense.revision).select('id').maybeSingle());
+          if(!updated)throw new Error('A conta mudou. Atualize os dados antes de editar.');
+        }else if(form.get('frequency')==='once')await result(db.from('routine_expenses').insert({company_id:c,month,...fields}));
+        else await result(db.rpc('register_routine_bill',{c,m:month,bill_label:fields.label,bill_value:value,memo:fields.notes,frequency:form.get('frequency')}));
       }else if(overlay.kind==='payment'){
         if(overlay.undo)await result(db.rpc('undo_routine_expense',{c,expense:overlay.expense.id,d:day,memo:form.get('notes')}));
-        else await result(db.rpc('pay_routine_expense',{c,expense:overlay.expense.id,account:form.get('account'),paid_on:day}));
+        else await result(db.rpc('pay_bill_with_payer',{c,expense:overlay.expense.id,account:form.get('account'),paid_on:day,payer:form.get('payer')||null}));
       }else if(overlay.kind==='deposit'){
         if(!overlay.undo&&(value===null||value<=0))throw new Error('Informe um depósito maior que zero.');
         await result(db.rpc('confirm_routine_deposit',{c,m:overlay.month,box:overlay.box,value:overlay.undo?null:value,posted:day,reason:form.get('notes')??''}));
@@ -201,7 +216,7 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
   const importedExpenses=historyFor('expense').filter(r=>r.amount!==null&&Number(r.amount)!==0);
   const importedSavings=historyFor('balance').filter(r=>r.details.position==='final');
   const annualReference=totalKnown(history.filter(r=>r.kind==='annual').map(r=>moneyNumber(r.amount)));
-  const relevant=month<=today().slice(0,7)+'-01'&&(known||!!currentMonth);
+  const relevant=known||!!currentMonth;
   const alerts=[
     ...people.filter(p=>p.gross===null).map(p=>({label:'Informe a remuneração de '+p.name,target:'pay-'+p.id,group:'Informações'})),
     ...currentExpenses.filter(r=>!r.payment_id).map(r=>({label:'Confirme o pagamento de '+r.label,target:'expense-'+r.id,group:'Pagamentos'})),
@@ -223,21 +238,37 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
     <button className="secondary" onClick={()=>setMonth(today())}>Mês atual</button>
     <label className="period-month"><CalendarDays size={16}/><input aria-label="Competência" type="month" value={month.slice(0,7)} onChange={e=>e.target.value&&setMonth(e.target.value+'-01')}/></label>
   </div>;
+  const payerName=(bill:RoutineExpense)=>people.find(p=>p.id===bill.payer_id)?.name??'Não informado';
+  const summary=<div className="bill-summary">{[
+    ['Contas previstas',report.expenses],['Pago',report.paid??(report.expenses!==null?0:null)],['Falta pagar',report.pending??(report.expenses!==null?0:null)]
+  ].map(([label,value])=><div key={label}><small>{label}</small><strong>{amount(value as number|null)}</strong></div>)}</div>;
+  const personTotals=<Panel title="Acerto por pessoa" sub="Contribuições para despesas e décimo terceiro da competência.">
+    <Table headers={['Pessoa','Previsto','Quitado','Falta contribuir','Contas pagas pela pessoa']} rows={people.map(p=>{
+      const due=totalKnown([resolveReserve(p.box,month),p.planned.business]);
+      const combined=depositFor(config.expense_reserve,month);
+      const settled=totalKnown([moneyNumber(contributionFor(p.id,'expense')?.amount),confirmedTotal(p.box,month)]);
+      const uncertain=!!combined&&!contributionFor(p.id,'expense');
+      const attributed=currentExpenses.filter(b=>b.payment_id&&b.payer_id===p.id);
+      return [p.name,amount(due),amount(uncertain?null:settled??0),amount(uncertain||due===null?null:Math.max(0,due-(settled??0))),brl(attributed.reduce((total,b)=>total+Number(b.amount),0))];
+    })}/>
+  </Panel>;
   const expensesBlock=<div id="monthly-expenses"><Panel title="Contas da empresa" sub={report.expenses===null?'Nenhuma despesa informada':amount(report.expenses)+' em contas da competência'}
     action={writable&&<button className="secondary" onClick={()=>known?open({kind:'title',direction:'out'}):setOverlay({kind:'expense'})}><Plus size={16}/> Adicionar despesa</button>}>
-    <Table sticky headers={['Conta','Competência','Valor','Status','Pagamento','Observação']} rows={[
-      ...importedExpenses.map(r=>[r.label,monthLabel(month),brl(Math.abs(Number(r.amount))),r.details.confirmed_paid===true?paid:pending,
-        <span title="Pagamento histórico confirmado; data não informada">Data não informada</span>,'Histórico · linha '+r.source_line]),
-      ...currentExpenses.map(r=>[<span id={'expense-'+r.id} className="row-actions">{!r.payment_id&&relevant&&<TriangleAlert size={15} className="finance-alert" aria-label="Pagamento pendente"><title>Pagamento pendente</title></TriangleAlert>}{r.label}</span>,monthLabel(month),
+    <Table sticky headers={['Conta','Frequência','Valor','Status','Pagamento','Pagador','Observação']} rows={[
+      ...importedExpenses.map(r=>[r.label,'Histórico',brl(Math.abs(Number(r.amount))),r.details.confirmed_paid===true?paid:pending,
+        <span title="Pagamento histórico confirmado; data não informada">Data não informada</span>,'Não informado','Histórico · linha '+r.source_line]),
+      ...currentExpenses.map(r=>[<span id={'expense-'+r.id} className="row-actions">{!r.payment_id&&relevant&&<TriangleAlert size={15} className="finance-alert" aria-label="Pagamento pendente"><title>Pagamento pendente</title></TriangleAlert>}{r.label}
+        {r.inherited_from&&<MonthStatus kind={r.payment_id?'confirmed':r.revision>1?'edited':'inherited'} title={monthLabel(r.inherited_from)}/>}</span>,r.obligation_id?(routine.obligations.find(o=>o.id===r.obligation_id)?.annual_month?'Anual':'Mensal'):'Avulsa',
         writable&&!r.payment_id?<InlineNumber value={Number(r.amount)} onSave={value=>saveEdit(async()=>{
           if(value===null||value<=0||!Number.isFinite(value))throw new Error('Informe um valor maior que zero.');
           await result(db.from('routine_expenses').update({amount:value}).eq('company_id',c).eq('id',r.id).eq('revision',r.revision).select('id').single());
         })}/>:brl(r.amount),
-        r.payment_id?paid:pending,writable&&section==='mes'?<label className="row-actions"><input type="checkbox" checked={!!r.payment_id}
+        r.payment_id?paid:pending,writable?<label className="row-actions"><input aria-label={'Pagamento de '+r.label} type="checkbox" checked={!!r.payment_id}
           onChange={()=>setOverlay({kind:'payment',expense:r,undo:!!r.payment_id})}/>{r.payment_day?fmtDate(r.payment_day):'Confirmar'}</label>:
-          r.payment_day?fmtDate(r.payment_day):'—',r.notes||'—']),
-      ...otherExpenses.map(r=>[r.title,monthLabel(month),brl(r.amount),r.payment_status==='settled'?paid:r.payment_status==='late'?<span className="badge late">Vencido</span>:pending,
-        <button className="subtle" onClick={()=>open({kind:'entry',item:r})}>Detalhes</button>,r.notes||'—']),
+          r.payment_day?fmtDate(r.payment_day):'—',r.payment_id?payerName(r):'—',
+          writable&&!r.payment_id?<button className="text" onClick={()=>setOverlay({kind:'expense',expense:r})}>{r.notes||'Editar observação'}</button>:r.notes||'—']),
+      ...otherExpenses.map(r=>[r.title,r.recurring_id?'Recorrente':'Avulsa',brl(r.amount),r.payment_status==='settled'?paid:Number(r.settled)>0?<span className="waiting-mark">Parcial</span>:r.payment_status==='late'?<span className="badge late">Vencido</span>:pending,
+        <button className="subtle" onClick={()=>open({kind:'entry',item:r})}>Detalhes</button>,'—',r.notes||'—']),
     ]}/>
   </Panel></div>;
   function boxCheckbox(box:string,m:string,value:number|null){
@@ -247,7 +278,8 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
       <span>{amount(confirmed?Number(confirmed.amount):value)}</span></label>;
   }
   function contributionStatus(box:string,m:string){
-    const confirmed=confirmedTotal(box,m);
+    const confirmed=confirmedTotal(box,m),expected=resolveReserve(box,m);
+    if(confirmed!==null&&expected!==null&&confirmed<expected)return <span className="waiting-mark" title={'Falta '+amount(expected-confirmed)}>Parcial · {amount(confirmed)}</span>;
     return confirmed!==null?<span className="paid-mark"><Check size={15}/>{amount(confirmed)}</span>:
       <span className="muted">Não confirmado</span>;
   }
@@ -298,6 +330,8 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
   const withdrawalBalance=overlay?.kind==='withdrawal'?moneyNumber(data.reserves.find(r=>r.id===overlay.box)?.balance):null;
   const withdrawalPerson=overlay?.kind==='withdrawal'?people.find(p=>p.box===overlay.box):undefined;
   const withdrawYear=Number(month.slice(0,4))-1;
+  const payrollBasis=overlay?.kind==='payroll'?(overlay.basis??(overlay.person.hours===null?'gross':'hours')):undefined;
+  const payrollValue=overlay?.kind==='payroll'?overlay.person[payrollBasis!]??'':'';
   return <>
     {message&&<p className="notice" role="status">{message}</p>}
     {error&&!overlay&&<p className="error" role="alert">{error}</p>}
@@ -309,10 +343,15 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
         const filled=history.some(r=>r.competence===m)||routine.payroll.some(r=>r.month===m&&r.gross!==null);
         return <button className={m===month?'active':''} key={m} onClick={()=>setMonth(m)}>{monthLabel(m).split(' ')[0].slice(0,3)}{filled?' •':''}</button>;
       })}</div>
+      {summary}
       <Panel title="Conferência do mês" sub={checkList.filter(x=>x.done).length+' de '+checkList.length+' etapas · '+Math.round(100*checkList.filter(x=>x.done).length/(checkList.length||1))+'% concluídas'} action={setupButton}>
         <div className="padded accounting-check"><progress aria-label="Progresso da conferência" max={checkList.length} value={checkList.filter(x=>x.done).length}/>
           {relevant&&<div className="row-actions">{['Informações','Pagamentos','Depósitos'].map(group=><span className="badge" key={group}>{group} · {alerts.filter(a=>a.group===group).length}</span>)}</div>}
-          {alerts.length>0&&<div className="finance-pending">{alerts.map(a=><button key={a.label} className="subtle" onClick={()=>document.getElementById(a.target)?.scrollIntoView({block:'center'})}><TriangleAlert size={15}/>{a.label}</button>)}</div>}
+          {alerts.length>0&&<div className="finance-pending">{alerts.map(a=><button key={a.label} className="subtle" title="Ir ao item pendente" onClick={()=>{
+            const target=document.getElementById(a.target);target?.scrollIntoView({block:'center'});
+            const field=target?.closest('tr')?.querySelector<HTMLElement>('input.missing-required,input[type=checkbox],button')??target?.querySelector<HTMLElement>('input,button');
+            field?.focus({preventScroll:true});
+          }}><TriangleAlert size={15}/>{a.label}</button>)}</div>}
           {relevant&&!alerts.length&&checkList.every(x=>x.done)&&<p className="paid-mark"><Check size={16}/> Tudo certo! A contabilidade deste mês está em dia.</p>}
           {currentMonth&&writable&&<div className="row-actions">
             <label><input type="checkbox" checked={currentMonth.deductions_checked} onChange={e=>checkMonth('deductions_checked',e.target.checked)}/> Conferir abatimentos</label>
@@ -325,21 +364,29 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
         <Table headers={['Profissional','Bruto','Líquido']} rows={latest.people.map(p=>[p.name,amount(p.gross),amount(p.net)])}/>
         <div className="padded"><p>Bruto acumulado em {year}: {amount(totalKnown(yearRows.flatMap(r=>r.people.map(p=>p.gross))))} · Despesas: {amount(totalKnown(yearRows.map(r=>r.expenses)))}</p></div>
       </Panel>}
-      <Panel title="Remunerações" sub="Informe o bruto ou calcule a partir de dias ou horas.">
+      <div className="monthly-payroll"><Panel title="Remunerações" sub="O valor da hora passa para as próximas competências. Cada profissional pode vincular seu calendário em Horas trabalhadas.">
         <Table sticky headers={['Profissional','Valor/hora','Dias','Horas','Bruto','Alíquota (%)','Imposto calculado','Líquido calculado','']} rows={people.map(p=>[
-          <span id={'pay-'+p.id} className="row-actions">{relevant&&p.gross===null&&<TriangleAlert className="finance-alert" size={15} aria-label="Remuneração não informada"><title>Informe bruto, dias ou horas de trabalho</title></TriangleAlert>}{p.name}</span>,
-          canOperate&&p.record&&!p.history?<InlineNumber value={p.hourly} label={'Valor da hora · '+p.name} allowCarry={isAdmin(member)}
-            onSave={(v,carry)=>editRate(p.record!,'hourly',v,carry)}/>:amount(p.hourly),
-          canOperate&&p.record&&!p.history?<InlineNumber value={p.days} label={'Dias · '+p.name} onSave={n=>saveEdit(()=>changePay(p.record!,{hours:n===null?null:n*Number(p.record!.daily_hours),gross_input:null}))}/>:p.days??'—',
-          canOperate&&p.record&&!p.history?<InlineNumber value={p.hours} label={'Horas · '+p.name} onSave={n=>saveEdit(()=>changePay(p.record!,{hours:n,gross_input:null}))}/>:p.hours??'—',
+          <div id={'pay-'+p.id} className="month-cell"><strong>{p.name}</strong>
+            {p.record?.work_origin==='calendar'?<MonthStatus kind="calendar"/>:p.record?.work_origin==='manual'?<MonthStatus kind="edited" title="Base manual desta competência"/>:
+              relevant&&p.gross===null?<MonthStatus kind="missing" title="Informe dias, horas ou bruto da competência"/>:null}
+          </div>,
+          <div className="month-cell">{canOperate&&p.record&&!p.history?<InlineNumber value={p.hourly} label={'Valor da hora · '+p.name}
+            onSave={v=>editRate(p.record!,'hourly',v,false)}/>:amount(p.hourly)}
+            {p.record?.hourly_edited?<MonthStatus kind="edited"/>:p.record?.rate_month?<MonthStatus kind="inherited" title={monthLabel(p.record.rate_month)}/>:null}</div>,
+          canOperate&&p.record&&!p.history?<InlineNumber value={p.days} label={'Dias · '+p.name} onSave={n=>saveEdit(()=>changePay(p.record!,{hours:null,gross_input:null,manual_days:n}))}/>:p.days??'—',
+          canOperate&&p.record&&!p.history?<InlineNumber value={p.hours} label={'Horas · '+p.name} onSave={n=>saveEdit(()=>changePay(p.record!,{hours:n,gross_input:null,manual_days:null}))}/>:p.hours??'—',
           canOperate&&p.record&&!p.history?<InlineNumber value={moneyNumber(p.record.gross_input)} placeholder={amount(p.gross)} label={'Bruto · '+p.name} requiredMissing={relevant&&p.gross===null}
-            onSave={n=>saveEdit(()=>changePay(p.record!,{gross_input:n}))}/>:amount(p.gross),
+            onSave={n=>saveEdit(()=>changePay(p.record!,{gross_input:n,hours:null,manual_days:null}))}/>:amount(p.gross),
           canOperate&&p.record&&!p.history?<InlineNumber value={p.rate} label={'Alíquota · '+p.name} allowCarry={isAdmin(member)}
             onSave={(v,carry)=>editRate(p.record!,'tax_rate',v,carry)}/>:p.rate===null?'—':p.rate+'%',amount(p.tax),amount(p.net),
-          writable&&p.record?<button className="primary" onClick={()=>setOverlay({kind:'payroll',person:p})}>{p.gross===null?'Informar remuneração':'Editar valores'}</button>:p.history?'Histórico':'Ainda não informado',
+          canOperate&&p.record&&!p.history?<div className="month-cell">
+            <button className={p.gross===null?'primary':'secondary'} onClick={()=>setOverlay({kind:'payroll',person:p})}>{p.gross===null?'Informar':'Editar base'}</button>
+            {p.record.calendar_enabled&&p.record.work_origin==='manual'&&<button className="text" disabled={busy} onClick={()=>void save(()=>changePay(p.record!,{hours:null,gross_input:null,manual_days:null}))}>Usar calendário</button>}
+          </div>:p.history?'Histórico':'—',
         ])}/>
-      </Panel>
-      <Panel title="Abatimentos" sub="Planejados e aplicados. Um ajuste aplicado vale apenas para esta competência.">
+      </Panel></div>
+      <Panel title="Abatimentos" sub="Os valores planejados são reaproveitados. Ajustes aplicados valem para esta competência."
+        action={currentMonth?.deductions_checked?<MonthStatus kind="confirmed"/>:people.some(p=>p.record?.inherited_from)?<MonthStatus kind={deductionState}/> :undefined}>
         <Table sticky headers={['Abatimento',...people.flatMap(p=>[p.name+' · planejado',p.name+' · aplicado'])]} rows={[
           ...keys.map(k=>[labels[k],...people.flatMap(p=>{
             const record=p.record;
@@ -350,7 +397,7 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
           })]),['Total',...people.flatMap(p=>[amount(totalKnown(Object.values(p.planned))),amount(totalKnown(Object.values(p.applied)))])],
         ]}/>
       </Panel>
-      {expensesBlock}{depositsBlock}
+      {expensesBlock}{personTotals}{depositsBlock}
       {month.slice(5,7)==='01'&&month<=today()&&<Panel title={'Retirada do décimo terceiro · '+withdrawYear}>
         <Table headers={['Profissional','Saldo disponível','Retirada']} rows={people.map(p=>{
           const done=routine.withdrawals.find(w=>w.reserve_id===p.box&&w.contribution_year===withdrawYear);
@@ -368,13 +415,23 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
       </Panel>
       {historyFor('expense').some(r=>r.amount===null)&&<p className="padded">Referências sem valor permanecem disponíveis no histórico da importação.</p>}
     </>}
-    {section==='contas'&&<>{setupButton}{expensesBlock}<Panel title="Obrigações cadastradas"
-      sub={annualReference===null?undefined:'Referência anual da planilha Geral: '+brl(annualReference)+' · provisão mensal: '+brl(annualReference/12)}>
-      <Table headers={['Conta','Referência','Valor','Observação']} rows={routine.obligations.map(r=>[
-        r.label,r.annual_month?monthLabel('2000-'+String(r.annual_month).padStart(2,'0')+'-01').split(' ')[0]:r.active?'Mensal':'A confirmar',
-        amount(moneyNumber(r.value)),r.note||'—'])}/>
-    </Panel><HistoricalGrid title="Referências originais da planilha Geral" rows={history.filter(r=>r.kind==='annual')} ctx={historyCtx}
-      columns={[{label:'Status e parcelas informados',render:r=>String(r.details.status??'—')}]}/></>}
+    {section==='contas'&&<>{summary}{setupButton}{expensesBlock}{personTotals}<Panel title="Obrigações do ano"
+      sub={annualReference===null?month.slice(0,4):'Referência anual importada · '+brl(annualReference)}>
+      <Table headers={['Obrigação','Frequência','Previsão','Valor','Situação','Pagamento']} rows={routine.obligations.map(o=>{
+        const target=o.annual_month?month.slice(0,4)+'-'+String(o.annual_month).padStart(2,'0')+'-01':month;
+        const bill=routine.expenses.find(b=>b.obligation_id===o.id&&b.month===target);
+        const historical=history.find(h=>h.kind==='expense'&&h.competence===target&&h.label.trim().toLocaleLowerCase()===o.label.trim().toLocaleLowerCase()&&h.amount!=null);
+        const archived=history.some(h=>h.kind==='payroll'&&h.competence===target);
+        const applicable=o.active&&(!o.starts_on||o.starts_on<=target);
+        const done=!!bill?.payment_id||historical?.details.confirmed_paid===true;
+        return [o.label,o.annual_month?'Anual':'Mensal',monthLabel(target),amount(moneyNumber(bill?.amount??historical?.amount??o.value)),
+          done?paid:bill||historical?pending:applicable&&!archived?'Previsto':'A confirmar',
+          bill&&writable?<label className="row-actions"><input type="checkbox" aria-label={'Quitar '+o.label+' em '+monthLabel(target)} checked={done}
+            onChange={()=>setOverlay({kind:'payment',expense:bill,undo:done})}/>{done?payerName(bill):'Confirmar'}</label>:
+          target!==month&&applicable?<button className="text" onClick={()=>setMonth(target)}>Ver competência</button>:done?'Histórico':'—'];
+      })}/>
+    </Panel>{history.some(r=>r.kind==='annual')&&<HistoricalGrid title="Referências originais da planilha Geral" rows={history.filter(r=>r.kind==='annual')} ctx={historyCtx}
+      columns={[{label:'Status e parcelas informados',render:r=>String(r.details.status??'—')}]}/>}</>}
     {section==='caixinhas'&&<>{depositsBlock}<Panel title="Décimo terceiro · controle anual" action={yearSelector}>
       <Table sticky headers={['Mês',...people.map(p=>p.name),'Total confirmado']} rows={monthDates(year).map(m=>[
         monthLabel(m),...people.map(p=>contributionStatus(p.box,m)),
@@ -409,21 +466,26 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
         rows={selectedYearRows.map(r=>[<button className="subtle" onClick={()=>gotoMonth(r.m)}>{monthLabel(r.m)}</button>,...people.map(p=>amount(r.people.find(k=>k.id===p.id)?.gross??null)),
           amount(r.expenses),amount(r.tax),amount(r.deposit),r.people.some(p=>p.history)?'Histórico':routine.months.find(m=>m.month===r.m)?.accounts_checked?'Contas conferidas':'Em aberto'])}/></Panel>
     </>}
-    {overlay&&<Modal title={overlay.kind==='payroll'?'Remuneração · '+overlay.person.name:overlay.kind==='expense'?'Adicionar despesa':
+    {overlay&&<Modal title={overlay.kind==='payroll'?'Remuneração · '+overlay.person.name:overlay.kind==='expense'?(overlay.expense?'Editar conta':'Adicionar despesa'):
       overlay.kind==='payment'?(overlay.undo?'Estornar pagamento':'Confirmar pagamento'):overlay.kind==='withdrawal'?'Confirmar retirada anual':
         overlay.kind==='contribution'?(overlay.confirmed?'Corrigir contribuição':'Confirmar contribuição'):overlay.undo?'Corrigir depósito':'Confirmar depósito'}
       onClose={()=>{if(!busy){setOverlay(undefined);setError('');}}}><form className="dialog-form" onSubmit={submit}>
-      {overlay.kind==='payroll'&&<label className="field"><span>Base</span><select name="basis" defaultValue={overlay.person.hours===null?'gross':'hours'}>
+      {overlay.kind==='payroll'&&<label className="field"><span>Base</span><select name="basis" aria-label="Base da remuneração" value={payrollBasis}
+        onChange={event=>setOverlay({...overlay,basis:event.target.value as PayrollBasis})}>
         <option value="gross">Remuneração bruta</option><option value="hours">Horas trabalhadas</option><option value="days">Dias trabalhados</option></select></label>}
-      {overlay.kind==='expense'&&<label className="field"><span>Conta</span><input name="label" required maxLength={150}/></label>}
+      {overlay.kind==='expense'&&<label className="field"><span>Conta</span><input name="label" required maxLength={150} defaultValue={overlay.expense?.label}/></label>}
+      {overlay.kind==='expense'&&!overlay.expense&&<label className="field">Frequência<select name="frequency" defaultValue="monthly"><option value="monthly">Mensal</option><option value="annual">Anual neste mês</option><option value="once">Somente esta competência</option></select></label>}
+      {overlay.kind==='payment'&&!overlay.undo&&<label className="field">Quem pagou?<select name="payer" defaultValue={people.find(p=>data.professionals.find(v=>v.id===p.id)?.user_id===member.user_id)?.id??''}>
+        <option value="">Não informado</option>{people.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
       {overlay.kind==='payment'&&<><strong>{overlay.expense.label} · {brl(overlay.expense.amount)}</strong>
         {overlay.undo?<p>O pagamento será estornado, com preservação do registro original.</p>:data.accounts.some(a=>a.active)?<label className="field"><span>Conta financeira</span><select name="account" required>
           {data.accounts.filter(a=>a.active).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>:
           <><p>Cadastre a conta usada no pagamento.</p>{isAdmin(member)&&<button className="secondary" type="button" onClick={()=>{setOverlay(undefined);open({kind:'account'});}}>Cadastrar conta</button>}</>}</>}
       {overlay.kind==='contribution'&&<p><strong>{overlay.person.name}</strong> · {overlay.source==='expense'?'Despesas empresariais':'Décimo terceiro'} · {amount(overlay.confirmed?Number(overlay.confirmed.amount):overlay.value)}</p>}
       {['payroll','expense','withdrawal'].includes(overlay.kind)||overlay.kind==='deposit'&&!overlay.undo?<label className="field"><span>{overlay.kind==='payroll'?'Valor da base':'Valor (R$)'}</span>
-        <input name="value" required inputMode="decimal" onChange={overlay.kind==='withdrawal'?e=>setWithdrawValue(e.target.value):undefined}
-          defaultValue={overlay.kind==='deposit'?overlay.value??'':overlay.kind==='payroll'?overlay.person.hours??overlay.person.gross??'':''}/></label>:null}
+        <input key={payrollBasis} name="value" required inputMode="decimal" onChange={overlay.kind==='withdrawal'?e=>setWithdrawValue(e.target.value):undefined}
+          defaultValue={overlay.kind==='deposit'?overlay.value??'':overlay.kind==='payroll'?payrollValue:
+            overlay.kind==='expense'?overlay.expense?.amount??'':''}/></label>:null}
       {(['payment','deposit','withdrawal'].includes(overlay.kind)||overlay.kind==='contribution'&&!overlay.confirmed?.historical)&&
         <label className="field"><span>Data real</span><input type="date" max={overlay.kind==='withdrawal'?((overlay.year+1)+'-01-31'<today()?(overlay.year+1)+'-01-31':today()):today()}
           min={overlay.kind==='withdrawal'?(overlay.year+1)+'-01-01':undefined} name="day" required
@@ -437,7 +499,8 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
           {data.accounts.length?'Registrar saldo inicial':'Cadastrar conta financeira'}</button>}
       </div>}
       {overlay.kind!=='payroll'&&(overlay.kind!=='payment'||overlay.undo)&&<label className="field"><span>{('undo' in overlay&&overlay.undo)||overlay.kind==='contribution'&&overlay.confirmed?'Motivo da correção':'Observação'}</span>
-        <textarea name="notes" required={!!(('undo' in overlay&&overlay.undo)||overlay.kind==='contribution'&&overlay.confirmed)}/></label>}
+        <textarea name="notes" defaultValue={overlay.kind==='expense'?overlay.expense?.notes:undefined}
+          required={!!(('undo' in overlay&&overlay.undo)||overlay.kind==='contribution'&&overlay.confirmed)}/></label>}
       {error&&<p className="error" role="alert">{error}</p>}
       <footer><button className="primary" disabled={busy||overlay.kind==='payment'&&!overlay.undo&&!data.accounts.some(a=>a.active)}>{busy?'Salvando…':'Confirmar'}</button></footer>
     </form></Modal>}

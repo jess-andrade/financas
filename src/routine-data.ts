@@ -6,9 +6,12 @@ export type RoutineMonth={month:string;accounts_checked:boolean;deductions_check
 export type RoutinePay={professional_id:string;month:string;hourly:Amount;daily_hours:Amount;tax_rate:Amount;
   hours:Amount|null;gross_input:Amount|null;gross:Amount|null;net:Amount|null;tax:Amount|null;deductions:Amount|null;
   inss:Amount;business:Amount;bonus:Amount;other:Amount;applied_inss:Amount|null;applied_business:Amount|null;
-  applied_bonus:Amount|null;applied_other:Amount|null;revision:number};
-export type RoutineExpense={id:string;month:string;label:string;amount:Amount;notes:string;payment_id:string|null;payment_day:string|null;revision:number};
-export type Obligation={id:string;label:string;value:Amount|null;annual_month:number|null;active:boolean;note:string};
+  applied_bonus:Amount|null;applied_other:Amount|null;revision:number;
+  inherited_from?:string|null;rate_month?:string|null;hourly_edited?:boolean;manual_days?:Amount|null;
+  calendar_enabled?:boolean;calendar_days?:number|null;calendar_hours?:Amount|null;
+  effective_days?:Amount|null;effective_hours?:Amount|null;work_origin?:'calendar'|'manual'|null};
+export type RoutineExpense={id:string;month:string;label:string;obligation_id?:string|null;payer_id?:string|null;amount:Amount;notes:string;payment_id:string|null;payment_day:string|null;revision:number;inherited_from?:string|null};
+export type Obligation={id:string;label:string;value:Amount|null;annual_month:number|null;starts_on?:string|null;active:boolean;note:string};
 export type Deposit={month:string;reserve_id:string;amount:Amount;posted_day:string;correction_id:string|null;confirmed_by:string};
 export type Withdrawal={reserve_id:string;contribution_year:number;amount:Amount;posted_day:string};
 export type Contribution={month:string;professional_id:string;kind:'bonus'|'expense';reserve_id:string;amount:Amount;

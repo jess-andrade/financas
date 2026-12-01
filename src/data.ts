@@ -18,14 +18,14 @@ export type Reserve = Named & {purpose:string; color:string; icon:string; target
 export type Category = Base & {name:string; direction:'in'|'out';color?:string;icon?:string;archived?:boolean};
 export type Title = Base & {title:string; party:string; direction:'in'|'out'; amount:Amount; due:string; competence:string;
   notes:string; status:string; payment_status:string; settled:Amount; outstanding:Amount; category_id:string|null;
-  payroll_professional_id:string|null; payroll_month:string|null; responsible:string;
+  payroll_professional_id:string|null; payroll_month:string|null; responsible:string;recurring_id?:string|null;
   purchased_on?:string|null;payment_method?:string|null;purchase_id?:string|null;origin?:string;income_source_id?:string|null;
   installment_no?:number|null;installment_count?:number|null;purchase_total?:Amount|null};
 export type Cash = Base & {day:string; kind:string; amount:Amount; source_id:string|null; destination_id:string|null;
   title_id:string|null; reverses:string|null; notes:string; created_by:string};
 export type ReserveMove = Omit<Cash,'title_id'|'reverses'>&{reference_month?:string|null;personal_entry?:boolean};
 export type Recurring = Base & {title:string; party:string; direction:'in'|'out'; amount:Amount; every_months:number;
-  first_due:string|null; category_id:string|null; active:boolean};
+  first_due:string|null; category_id:string|null; active:boolean;fixed_bill?:boolean;ends_on?:string|null};
 export type Work = Base & {professional_id:string; day:string; mode:string; days:Amount|null; hours:Amount|null; extra:Amount; notes:string;
   total_hours:Amount; gross:Amount;started_at:string|null;ended_at:string|null;break_minutes:number|null;extra_in_total:boolean;income_source_id?:string|null};
 export type Rate = {professional_id:string; valid_from:string; hourly:Amount; daily_hours:Amount; tax_rate:Amount};

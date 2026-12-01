@@ -1,6 +1,6 @@
 import {Component,useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import {FunctionsHttpError} from '@supabase/supabase-js';
-import {Sparkles,Copy,Calculator,Ellipsis,LoaderCircle,MessageSquarePlus,PanelLeftClose,PanelLeftOpen,Send,TriangleAlert} from 'lucide-react';
+import {Sparkles,Copy,Calculator,Ellipsis,LoaderCircle,MessageSquarePlus,PanelLeftClose,PanelLeftOpen,Settings2,Send,TriangleAlert} from 'lucide-react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {brl,db,result,supabase,today,type Data} from './data';
 import {financialRadar,simulateGoal,simulatePurchase,type PurchaseInput} from './finance-ai-model';
@@ -12,6 +12,25 @@ import type {Reminder} from './workspace-data';
 type Conversation={id:string;title:string;updated_at:string};
 type Structured={metrics?:{label:string;value:string;status?:string}[];table?:{headers:string[];rows:string[][]};links?:{label:string;route:string}[]};
 type Message={id:string;role:'user'|'assistant';content:string;payload:Structured;created_at:string};
+type AIStatus={provider:{requested:string;configured:boolean;active:string;model:string};consent:{external_processing_enabled:boolean;consented_provider?:string|null;updated_at?:string};limits:{message_chars:number;history_messages:number}};
+type AITest={ok:boolean;provider:string;model:string;latency_ms:number;result:string};
+
+function InlineMarkdown({text}:{text:string}){
+  return <>{text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).filter(Boolean).map((part,index)=>part.startsWith('`')?<code key={index}>{part.slice(1,-1)}</code>:
+    part.startsWith('**')?<strong key={index}>{part.slice(2,-2)}</strong>:part)}</>;
+}
+function MarkdownText({text}:{text:string}){
+  const lines=text.split('\n'),content:ReactNode[]=[];let code:string[]=[];
+  const flush=()=>{if(code.length){content.push(<pre key={'code-'+content.length}><code>{code.join('\n')}</code></pre>);code=[];}};
+  lines.forEach((line,index)=>{
+    if(line.trim().startsWith('```')){if(code.length)flush();else code=[''];return;}
+    if(code.length){if(code.length===1&&code[0]==='')code=[];code.push(line);return;}
+    const heading=line.match(/^(#{1,3})\s+(.+)/),bullet=line.match(/^[-*]\s+(.+)/),numbered=line.match(/^\d+[.)]\s+(.+)/);
+    if(heading)content.push(<h3 key={index}><InlineMarkdown text={heading[2]}/></h3>);
+    else if(bullet||numbered)content.push(<div className="ai-markdown-item" key={index}><span>{bullet?'•':index+1+'.'}</span><InlineMarkdown text={(bullet??numbered)![1]}/></div>);
+    else if(line.trim())content.push(<p key={index}><InlineMarkdown text={line}/></p>);
+  });flush();return <div className="ai-markdown">{content}</div>;
+}
 
 export class FinanceAIErrorBoundary extends Component<{children:ReactNode},{failed:boolean}>{
   state={failed:false};
@@ -140,23 +159,38 @@ export default function FinanceAI({company,data,navigate,compact=false,initialPu
   income?:IncomeData;reminders?:Reminder[];navigate:(route:string)=>void;compact?:boolean;initialPurchase?:boolean;initialGoal?:boolean}){
   const qc=useQueryClient();
   const [active,setActive]=useState('');
-  const [history,setHistory]=useState(!compact),[search,setSearch]=useState('');
+  const [history,setHistory]=useState(!compact&&window.matchMedia('(min-width:801px)').matches),[search,setSearch]=useState('');
   const [renaming,setRenaming]=useState<Conversation>();
   const [tool,setTool]=useState<'purchase'|'goal'|undefined>(initialPurchase?'purchase':initialGoal?'goal':undefined);
   const [toolMessage,setToolMessage]=useState<string>();
   const [copied,setCopied]=useState('');
-  const [text,setText]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [text,setText]=useState(''),[busy,setBusy]=useState(false),[consentBusy,setConsentBusy]=useState(false),[testBusy,setTestBusy]=useState(false),[testResult,setTestResult]=useState<AITest>(),[error,setError]=useState('');
+  const [settings,setSettings]=useState(false),[firstUse,setFirstUse]=useState(false);
   const messageList=useRef<HTMLDivElement>(null);
   const conversations=useQuery({queryKey:['ai-conversations',company],queryFn:({signal})=>result<Conversation[]>(db.from('ai_conversations').select('id,title,updated_at').eq('company_id',company).order('updated_at',{ascending:false}).abortSignal(AbortSignal.any([signal,AbortSignal.timeout(12000)])))});
   const selected=active;
   const messages=useQuery({queryKey:['ai-messages',selected],enabled:!!selected,queryFn:({signal})=>result<Message[]>(db.from('ai_messages').select('id,role,content,payload,created_at').eq('conversation_id',selected!).order('created_at').abortSignal(AbortSignal.any([signal,AbortSignal.timeout(12000)])))});
+  const integration=useQuery({queryKey:['ai-status',company],queryFn:async()=>{
+    const {data,error}=await supabase.functions.invoke<AIStatus>('financial-assistant',{timeout:12000,body:{action:'status',companyId:company}});
+    if(error)throw error;return data;
+  },staleTime:60000,retry:1});
   useEffect(()=>{
     const list=messageList.current;
     if(list)list.scrollTop=list.scrollHeight;
   },[messages.data]);
   const loading=messages.isLoading;
-  async function send(e:FormEvent){e.preventDefault();const message=text.trim();if(!message||busy)return;setBusy(true);setError('');setText('');
-    try{const {data:reply,error:invokeError}=await supabase.functions.invoke('financial-assistant',{timeout:15000,body:{action:'chat',companyId:company,conversationId:selected||undefined,message}});
+  const provider=integration.data?.provider.active??'native';
+  const providerName=({groq:'Groq',gemini:'Gemini',openai:'OpenAI'} as Record<string,string>)[provider]??'Finance';
+  const consent=integration.data?.consent;
+  const external=provider!=='native'&&!!consent?.external_processing_enabled&&consent.consented_provider===provider;
+  async function send(e:FormEvent){
+    e.preventDefault();
+    if(!text.trim()||busy)return;
+    if(provider!=='native'&&!external&&(!consent?.updated_at||consent.external_processing_enabled)){setFirstUse(true);return;}
+    await deliver();
+  }
+  async function deliver(){const message=text.trim();if(!message||busy)return;setBusy(true);setError('');setText('');
+    try{const {data:reply,error:invokeError}=await supabase.functions.invoke('financial-assistant',{timeout:55000,body:{action:'chat',companyId:company,conversationId:selected||undefined,message}});
       if(invokeError)throw invokeError;
       if(typeof reply?.conversationId!=='string')throw new Error('Resposta inválida.');
       setActive(reply.conversationId);
@@ -166,8 +200,19 @@ export default function FinanceAI({company,data,navigate,compact=false,initialPu
       const status=e instanceof FunctionsHttpError?e.context.status:0;
       setError(status===401?'Sua sessão expirou. Entre novamente para enviar a mensagem.':
         status===429?'Limite de mensagens atingido. Tente novamente mais tarde.':
+        status===502?'O provedor não conseguiu responder. Confira a conexão nas preferências da IA.':
         'Não foi possível enviar a mensagem. Confira a conexão e tente novamente.');
     }finally{setBusy(false);}}
+  async function setConsent(enabled:boolean){
+    if(consentBusy)return false;setConsentBusy(true);setError('');
+    try{const {error}=await supabase.functions.invoke('financial-assistant',{timeout:12000,body:{action:'consent',companyId:company,enabled,provider}});if(error)throw error;await integration.refetch();return true;}
+    catch{setError('Não foi possível salvar a preferência da IA. Tente novamente.');return false;}finally{setConsentBusy(false);}
+  }
+  async function testProvider(){
+    if(testBusy)return;setTestBusy(true);setTestResult(undefined);setError('');
+    try{const {data,error}=await supabase.functions.invoke<AITest>('financial-assistant',{timeout:55000,body:{action:'test',companyId:company}});if(error)throw error;if(!data?.ok)throw new Error('Teste inválido.');setTestResult(data);}
+    catch(e){const status=e instanceof FunctionsHttpError?e.context.status:0;setError(status===429?'A cota do provedor foi atingida.':status===503?'A chave do provedor não está configurada.':'O teste do provedor falhou.');}finally{setTestBusy(false);}
+  }
   async function remove(id:string){
     if(!confirm('Excluir esta conversa?'))return;
     setError('');
@@ -202,7 +247,7 @@ export default function FinanceAI({company,data,navigate,compact=false,initialPu
     <section className={'ai-chat'+(!selected?' ai-chat-home':'')}>
       <header className="ai-chat-bar"><button className="icon" type="button" aria-expanded={history}
         aria-label={history?'Recolher histórico':'Mostrar histórico'} onClick={()=>setHistory(!history)}>{history?<PanelLeftClose size={17}/>:<PanelLeftOpen size={17}/>}</button>
-        <span>{conversations.data?.find(c=>c.id===selected)?.title??'Finance AI'}</span></header>
+        <span>{conversations.data?.find(c=>c.id===selected)?.title??'Finance AI'}</span><button className="icon ai-settings-button" aria-label="Preferências da IA" title="Preferências da IA" onClick={()=>{setSettings(true);setError('');}}><Settings2 size={17}/></button></header>
       {conversations.isError&&<div className="ai-feedback" role="alert"><p>Não foi possível carregar o histórico.</p>
         <button className="secondary" onClick={()=>void conversations.refetch()}>Tentar novamente</button></div>}
       {loading?<p className="ai-feedback" role="status">Carregando conversas…</p>:
@@ -210,7 +255,7 @@ export default function FinanceAI({company,data,navigate,compact=false,initialPu
         <button className="secondary" onClick={()=>void messages.refetch()}>Tentar novamente</button></div>:
       !selected?<div className="ai-welcome"><Sparkles size={24}/><h2>Como posso ajudar com suas finanças?</h2></div>:
         <div className="ai-messages" ref={messageList}>{messages.data?.length?messages.data.map(m=><article key={m.id} className={m.role}>
-          <small>{m.role==='user'?'Você':'Finance AI'}</small><p>{m.content}</p>{m.payload?.metrics&&<div className="ai-metrics">{m.payload.metrics.map(x=><span key={x.label}><small>{x.label}</small><strong>{x.value}</strong></span>)}</div>}
+          <small>{m.role==='user'?'Você':'Finance AI'}</small><MarkdownText text={m.content}/>{m.payload?.metrics&&<div className="ai-metrics">{m.payload.metrics.map(x=><span key={x.label}><small>{x.label}</small><strong>{x.value}</strong></span>)}</div>}
           {m.payload?.table&&<div className="table-wrap"><table><thead><tr>{m.payload.table.headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{m.payload.table.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody></table></div>}
           {m.role==='assistant'&&<div className="ai-response-actions">
             {m.payload?.links?.map(l=><button key={l.route} className="text" onClick={()=>{
@@ -225,18 +270,34 @@ export default function FinanceAI({company,data,navigate,compact=false,initialPu
               hint={messages.data?.filter(item=>item.role==='user'&&item.created_at<=m.created_at).at(-1)?.content}/>)}</article>):<Empty title="Comece uma conversa">Escreva sua pergunta.</Empty>}</div>}
       {tool&&data&&<div className="ai-active-tool"><button className="text" onClick={()=>setTool(undefined)}>Fechar simulador</button>
         {tool==='purchase'?<PurchaseSimulator {...{data,income,reminders}} expanded/>:<GoalSimulator data={data}/>}</div>}
-      {error&&!renaming&&<p className="error ai-feedback" role="alert">{error}</p>}
+      {error&&!renaming&&!settings&&!firstUse&&<p className="error ai-feedback" role="alert">{error}</p>}
       <div className="ai-input-area">
         <form className="ai-composer" onSubmit={send} aria-busy={busy}>
-          <textarea aria-label="Pergunta para o Finance AI" maxLength={600} rows={1} value={text} disabled={busy}
+          <textarea aria-label="Pergunta para o Finance AI" maxLength={integration.data?.limits.message_chars??12000} rows={1} value={text} disabled={busy}
             onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}}
             placeholder="Pergunte sobre seu financeiro…"/>
-          <button className="primary" aria-label={busy?'Enviando mensagem':'Enviar mensagem'} disabled={loading||busy||!text.trim()}>{busy?<LoaderCircle className="spin" size={17}/>:<Send size={17}/>}</button>
+          <button className="primary" aria-label={busy?'Enviando mensagem':'Enviar mensagem'} disabled={loading||busy||integration.isPending||!text.trim()}>{busy?<LoaderCircle className="spin" size={17}/>:<Send size={17}/>}</button>
         </form>
         {!selected&&<div className="ai-suggestions">{['Simular uma compra','Simular financiamento','Planejar uma meta','Quanto posso gastar?','Analisar meu orçamento'].map((label,i)=><button
           className="secondary" key={label} disabled={busy} onClick={()=>{if(data&&i<3)setTool(i===2?'goal':'purchase');else setText(label);}}>{label}</button>)}</div>}
-        <small className="ai-privacy-note" role="status">{busy?'Processando sua mensagem…':'Provedor nativo · Seus dados não são enviados ao Gemini.'}</small>
+        <div className="ai-privacy-note" role="status">{busy?<><LoaderCircle className="spin" size={13}/> Preparando resposta…</>:
+          integration.isError?'Status da integração indisponível':external?providerName+' · '+integration.data?.provider.model:'Modo local · Finance'}</div>
       </div>
+      {(settings||firstUse)&&<Modal title={firstUse?'Como deseja conversar?':'Preferências da IA'} onClose={()=>{if(!consentBusy){setSettings(false);setFirstUse(false);}}}>
+        <div className="dialog-form ai-preferences">
+          {firstUse?<><p>O {providerName} pode responder perguntas livres e fazer simulações. Ao continuar, você permite o envio da conversa e dos dados consultados pelas ferramentas ao provedor.</p>
+            <p className="muted">A escolha fica salva neste espaço. Você pode alterá-la nas preferências da IA.</p>
+            <footer>{[false,true].map(enabled=><button key={String(enabled)} disabled={consentBusy} className={enabled?'primary':'secondary'} onClick={async()=>{
+              if(await setConsent(enabled)){setFirstUse(false);await deliver();}
+            }}>{enabled?'Enviar com '+providerName:'Enviar em modo local'}</button>)}</footer></>:
+            <><p>{integration.data?.provider.configured===false?'O provedor selecionado precisa de uma chave nos Secrets do Supabase.':provider==='native'?'O modo local responde consultas financeiras com os dados deste espaço.':providerName+' · '+integration.data?.provider.model}</p>
+            {provider!=='native'&&<label className="ai-permission"><input type="checkbox" checked={external} disabled={consentBusy} onChange={e=>void setConsent(e.target.checked)}/>
+              Permitir que {providerName} processe a conversa e os dados consultados</label>}
+            <button className="secondary" disabled={testBusy||integration.isPending} onClick={()=>void testProvider()}>{testBusy?'Testando…':'Testar conexão'}</button>
+            {testResult&&<p role="status">Conexão confirmada · {testResult.provider} · {testResult.model} · {testResult.latency_ms} ms</p>}</>}
+          {error&&<p className="error" role="alert">{error}</p>}
+        </div>
+      </Modal>}
       {renaming&&<Modal title="Renomear conversa" onClose={()=>{setRenaming(undefined);setError('');}}><form className="dialog-form" onSubmit={async e=>{
         e.preventDefault();const title=String(new FormData(e.currentTarget).get('title')).trim();if(!title)return;
         setError('');try{await result(db.from('ai_conversations').update({title}).eq('company_id',company).eq('id',renaming.id).select('id').single());

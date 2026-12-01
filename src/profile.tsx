@@ -6,35 +6,29 @@ import type {Open} from './desk';
 import type {Invite,Preferences,Space} from './workspace-data';
 import {useQuery} from '@tanstack/react-query';
 import {ColorPicker} from './visual-fields';
+import {accentProperties,accentTone,defaultAccent} from './accent';
 
-export const defaultAccent='#ebc65d';
+export {defaultAccent} from './accent';
 export function applyAccent(value:string,theme:string){
-  const color=/^#[a-f0-9]{6}$/i.test(value)?value:defaultAccent;
-  const rgb=(text:string)=>[1,3,5].map(i=>parseInt(text.slice(i,i+2),16));
-  const lum=(v:number[])=>v.map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
-    .reduce((s,n,i)=>s+n*[.2126,.7152,.0722][i],0);
-  const contrast=(a:number[],b:number[])=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
-  const background=rgb(theme==='light'?'#edf0f4':'#222d3a');
-  const target=rgb(theme==='light'?'#000000':'#ffffff');let foreground=rgb(color);
-  for(let i=0;i<24&&contrast(foreground,background)<4.5;i++)
-    foreground=foreground.map((v,j)=>Math.round(v+(target[j]-v)*.13));
+  const {identity,foreground,ink}=accentTone(value,theme==='light'?'light':'dark');
   const css=document.documentElement.style;
-  const button=rgb(color);
-  css.setProperty('--user-accent',color);
-  css.setProperty('--accent', 'rgb('+foreground.join(' ')+')');
-  css.setProperty('--accent-ink',contrast(button,[0,0,0])>=contrast(button,[255,255,255])?'#000000':'#ffffff');
+  [identity,foreground,ink].forEach((rgb,index)=>css.setProperty(accentProperties[index],`rgb(${rgb.join(' ')})`));
 }
 export function Appearance({theme,accent,sidebar,onChange}:{theme:Preferences['theme'];accent:string;sidebar:Preferences['sidebar_style'];
   onChange:(value:Partial<Pick<Preferences,'theme'|'accent'|'sidebar_style'>>)=>void}){
   return <Panel title="Personalização" sub="Suas preferências acompanham a conta."><div className="padded appearance-options"><div className="profile-settings">
     <label className="field"><span>Tema</span><select value={theme} onChange={e=>onChange({theme:e.target.value as Preferences['theme']})}><option value="dark">Escuro</option><option value="light">Claro</option><option value="system">Do sistema</option></select></label>
     <label className="field"><span>Barra lateral</span><select value={sidebar} onChange={e=>onChange({sidebar_style:e.target.value as Preferences['sidebar_style']})}><option value="neutral">Neutra</option><option value="tinted">Personalizada</option></select></label>
-    <ColorPicker label="Cor de destaque" value={accent} onApply={accent=>onChange({accent})}/>
+    <fieldset className="identity-palette"><legend>Cor de destaque</legend>{[
+      ['Petróleo','#366875'],['Navy','#384e73'],['Dourado',defaultAccent],['Jade','#50866f'],['Ametista','#81729b'],['Grafite','#666e7a']
+    ].map(([label,color])=><button type="button" key={color} title={label} aria-pressed={accent.toLowerCase()===color} onClick={()=>onChange({accent:color})}>
+      <i style={{background:color}}/>{label}</button>)}</fieldset>
+    <ColorPicker label="Cor personalizada" value={accent} onApply={accent=>onChange({accent})}/>
     <div className="row-actions">
       <button type="button" className="subtle" onClick={()=>onChange({theme:'dark',accent:defaultAccent,sidebar_style:'neutral'})}><RotateCcw size={15}/> Restaurar padrão</button>
     </div>
   </div><div><div className="appearance-preview" aria-label="Prévia da aparência"><div><i/><i/><i/></div>
-    <div><strong>Prévia</strong><small>Link de navegação</small><span className="primary">Ação principal</span></div></div></div></div></Panel>;
+    <div><strong>Prévia</strong><small>Item selecionado</small><span className="primary">Ação principal</span></div></div></div></div></Panel>;
 }
 export function Profile({prefs,spaces,email,avatar,save,open,logout,appearance,financial}:{prefs?:Preferences|null;spaces:Space[];email?:string;
   avatar?:string;save:(p:Partial<Omit<Preferences,'user_id'>>)=>Promise<void>;open:Open;logout:()=>void;appearance:React.ReactNode;financial?:React.ReactNode}){
@@ -49,7 +43,7 @@ export function Profile({prefs,spaces,email,avatar,save,open,logout,appearance,f
     const f=(key:string)=>String(fields.get(key)??'').trim();
     void action(()=>save({full_name:f('full_name'),display_name:f('display_name'),phone:f('phone'),birthday:f('birthday')||null,bio:f('bio'),city:f('city'),state_code:f('state_code'),job_title:f('job_title')}));
   }
-  return <>
+  return <div className="profile-layout"><div className="profile-main">
     <Panel title="Informações pessoais" sub="Estes dados de perfil são visíveis apenas para você.">
       <form className="profile-settings padded" key={prefs?.user_id??'new'} onSubmit={submit}>
         <div className="row-actions">
@@ -83,6 +77,7 @@ export function Profile({prefs,spaces,email,avatar,save,open,logout,appearance,f
       </form>
     </Panel>
     {financial}
+    </div><aside className="profile-side" aria-label="Acesso e aparência">
     <Panel title="Segurança e acesso">
       <form className="profile-settings padded" onSubmit={async e=>{
         e.preventDefault();const next=String(new FormData(e.currentTarget).get('email')??'').trim();
@@ -103,7 +98,7 @@ export function Profile({prefs,spaces,email,avatar,save,open,logout,appearance,f
     {appearance}
     <Panel title="Seus espaços"><Table headers={['Espaço','Tipo']} rows={spaces.map(s=>[
       <span className="box-name">{s.kind==='personal'&&<Lock size={15}/>} {s.name}</span>,s.kind==='personal'?'Pessoal':'Compartilhado'])}/></Panel>
-  </>;
+    </aside></div>;
 }
 export function Members({space,member,members,open}:{space:Space;member:Member;members:Member[];open:Open}){
   const admin=isAdmin(member)&&space.kind==='shared';

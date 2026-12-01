@@ -44,9 +44,17 @@ Para registrar uma entrada ou saída liquidada, selecione uma conta financeira a
 
 ## Finance AI
 
-O **Finance AI** existe somente em **Minhas finanças**. A primeira versão usa a Edge Function `financial-assistant` em modo nativo: consultas, radar e simulações são calculados deterministicamente, sem enviar histórico, mensagens ou valores a um provedor externo. Conversas e mensagens ficam no schema `financas`, protegidas por RLS para o titular do workspace pessoal.
+O **Finance AI** fica no espaço pessoal. A Edge Function `financial-assistant` usa `FINANCE_AI_PROVIDER` para selecionar `groq`, `gemini`, `openai` ou `native`. Configure nos Secrets a chave e o modelo correspondentes (`GROQ_API_KEY` e `GROQ_MODEL`, `GEMINI_API_KEY` e `GEMINI_MODEL` ou `OPENAI_API_KEY` e `OPENAI_MODEL`). O teste nas preferências da IA informa qual modelo respondeu.
 
-A integração com Gemini é apenas um ponto de extensão e permanece desabilitada. Os termos da modalidade gratuita vigentes em 29/11/2026 proíbem o envio de dados pessoais, confidenciais ou sensíveis e limitam o serviço a usos profissionais/empresariais. Não configure `GEMINI_API_KEY` enquanto esse enquadramento não for validado. Para uso no navegador, configure o secret `FINANCE_APP_ORIGINS` da Edge Function com as origens exatas, separadas por vírgula; desenvolvimento local já permite `http://localhost:5173` e `http://127.0.0.1:5173`. O limite padrão é de 20 solicitações por usuário/hora e pode ser reduzido com `FINANCE_AI_HOURLY_LIMIT`.
+No primeiro envio, o titular pode escolher o provedor externo ou o modo local. A escolha é salva por usuário, espaço e provedor. O titular pode alterá-la nas preferências do chat. O modelo recebe a conversa e os resultados das ferramentas que consultar. As ferramentas realizam cálculos e consultas de leitura no espaço pessoal. Conversas e preferências ficam protegidas por RLS.
+
+Configure `FINANCE_APP_ORIGINS` com as origens exatas separadas por vírgula; o desenvolvimento já aceita `http://localhost:5173` e `http://127.0.0.1:5173`. Os limites padrão são 60 solicitações por hora e 500 por dia, ajustáveis por `FINANCE_AI_HOURLY_LIMIT` e `FINANCE_AI_DAILY_LIMIT`. A ação autenticada `test` usa apenas uma frase sintética e permite validar credencial, cota, modelo e latência sem transmitir dados financeiros.
+
+## Contas fixas, extratos e Open Finance
+
+Em **Minhas finanças**, a tela financeira separa visão geral, movimentações, contas fixas e contas conectadas. Contas fixas geram ocorrências mensais de forma idempotente; vencimentos nos dias 29, 30 ou 31 são ajustados para o último dia existente do mês. A importação manual aceita CSV, OFX e XLSX, mostra o mapeamento e a prévia antes de gravar, calcula um identificador determinístico e ignora duplicatas já importadas.
+
+A estrutura de Open Finance usa `bank_connections`, `bank_accounts` e `bank_transactions`, com RLS por titular e credenciais referenciadas no Vault. A Edge Function `banking-sync` lê o item individual do Meu Pluggy, pagina contas e transações e preserva classificações manuais em sincronizações posteriores. Ela não cria conexões: o `item_id`, `client_id` e `client_secret` precisam ser obtidos e cadastrados manualmente por usuário, conforme as regras da modalidade pessoal do Pluggy. Transações importadas permanecem separadas dos totais contábeis até classificação e conciliação, evitando dupla contagem.
 
 Os testes executam as migrations em um PostgreSQL isolado via PGlite. Incluem valores de aceite, isolamento por empresa, desbloqueio após troca de senha, baixas parciais, idempotência, estorno, transferência e fechamento.
 

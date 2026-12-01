@@ -12,6 +12,7 @@ import {type Clock,type DayStatus,moneyNumber} from './routine-data';
 import type {History,Space} from './workspace-data';
 import {sourceForecast,termAt,type IncomeData} from './income-model';
 import {SalaryComposition} from './personal-income';
+import {MonthlyRate} from './monthly-rate';
 
 type Draft={entry_at:string;exit_at:string;interval_minutes:number;extra:number;notes:string};
 type Change=Draft&{day:string;status:'worked'|'off'|'absent'};
@@ -27,6 +28,9 @@ export function PersonalHours({clock,data,history,targets,month,setMonth,refresh
   const [drafts,setDrafts]=useState<Record<string,Draft>>({}),[selected,setSelected]=useState<string[]>([]);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
   const [share,setShare]=useState(false),[target,setTarget]=useState(targets[0]?.id??'');
+  const links=useQuery({queryKey:['payroll-calendar-links',c],enabled:targets.length>0,queryFn:()=>result<{company_id:string;starts_on:string}[]>(
+    db.from('payroll_calendar_links').select('company_id,starts_on').eq('personal_id',c))});
+  const [shareMode,setShareMode]=useState('ongoing');
   const [view,setView]=useState<'calendar'|'table'>('calendar');
   const [editing,setEditing]=useState('');
   const [dayKind,setDayKind]=useState<Change['status']>('worked');
@@ -36,6 +40,7 @@ export function PersonalHours({clock,data,history,targets,month,setMonth,refresh
   const sourceId=sourceChoice??(hourlySources.length===1?hourlySources[0].source.id:'');
   const linkedWithoutTerm=!hourlySources.length&&income.sources.some(s=>s.active&&s.shared_company_id&&s.starts_on<=lastDay(month));
   const selectedForecast=hourlySources.find(f=>f.source.id===sourceId);
+  const selectedRate=moneyNumber(selectedForecast?.term.hourly);
   const selectedRates=[...new Set(hourlySources.flatMap(f=>f.term.hourly==null?[]:[Number(f.term.hourly)]))];
   const days=Array.from({length:Number(lastDay(month).slice(-2))},(_,i)=>month.slice(0,8)+String(i+1).padStart(2,'0'));
   const historical=history.filter(r=>r.competence===month&&r.kind==='hours');
@@ -167,11 +172,15 @@ export function PersonalHours({clock,data,history,targets,month,setMonth,refresh
       <button className="secondary" disabled={exporting||busy||!dayStatus.isSuccess} onClick={()=>void exportMonth('csv')}><Download size={15}/> CSV</button>
       <button className="primary" disabled={exporting||busy||!dayStatus.isSuccess} onClick={()=>void exportMonth('xlsx')}><Download size={15}/> XLSX</button>
     </div></div>
+    <MonthlyRate month={month} source={selectedForecast?.source.name} rate={selectedRate??(hourlySources.length?null:savedRate)}
+      rateMonth={selectedForecast?.rateMonth} edited={selectedForecast?.term.month_only===true&&selectedForecast.term.carry_hourly!==false}
+      busy={busy} configure={()=>navigate('perfil',month)}
+      save={selectedForecast?value=>void execute(async()=>{
+        await result(db.rpc('save_hourly_month',{c,source:selectedForecast.source.id,m:month,value}));
+      },'Valor da hora atualizado.'):undefined}/>
     <div className="summary-strip private-hours-summary hours-summary">{[
       ['Dias trabalhados',String(actual.length+historical.length)],['Horas registradas',sum(actual,a=>a.total_hours)+historicalHours+' h'],
       ['Horas adicionais',sum(actual,a=>a.extra)+sum(historical,h=>moneyNumber(h.details.extra)??0)+' h'],
-      ['Valor/hora do mês',selectedForecast?.term.hourly!=null?brl(selectedForecast.term.hourly):
-        selectedRates.length>1?'Várias fontes':linkedWithoutTerm||savedRate===null?'—':brl(savedRate)],
       ['Bruto acumulado',registeredGross===null?'—':brl(registeredGross)],
       ['Bruto previsto',hourlySources.length?brl(sum(hourlySources,f=>f.gross??0)):linkedWithoutTerm?'—':
         variable?(fixed?.monthly_amount==null?'—':brl(fixed.monthly_amount)):
@@ -187,7 +196,7 @@ export function PersonalHours({clock,data,history,targets,month,setMonth,refresh
       <form className="history-edit" onSubmit={submitClock}><label className="field"><span>Entrada</span><input type="time" name="entry" required defaultValue={defaultDraft.entry_at}/></label>
         <label className="field"><span>Intervalo (min)</span><input type="number" name="interval" required min={0} max={1440} defaultValue={clock.interval_minutes}/></label>
         <label className="field"><span>Saída</span><input type="time" name="exit" required defaultValue={defaultDraft.exit_at}/></label><button className="secondary" disabled={busy}>Salvar horário</button>
-        <button className="secondary" type="button" onClick={()=>open({kind:'rate'})}>Editar valor/hora</button></form>
+        {!hourlySources.length&&rate&&<button className="secondary" type="button" onClick={()=>open({kind:'rate'})}>Parâmetros anteriores</button>}</form>
       <fieldset className="padded"><legend>Dias habituais</legend><div className="day-checks">{weekdayNames.map((label,index)=>
         <label key={label}><input type="checkbox" checked={Boolean(workweek&(1<<index))} disabled={busy}
           onChange={()=>void execute(()=>saveWorkweek(workweek^(1<<index)),'Dias habituais salvos.')}/>{label}</label>)}</div></fieldset>
@@ -289,16 +298,30 @@ export function PersonalHours({clock,data,history,targets,month,setMonth,refresh
         </footer>
       </form>}
     </Modal>}
-    {targets.length>0&&<Panel title="Compartilhamento opcional" sub="Somente o total escolhido será enviado à contabilidade.">
-      {!share?<div className="padded"><button className="secondary" onClick={()=>setShare(true)}><Send size={15}/> Enviar total para a contabilidade</button></div>:
+    {targets.length>0&&<Panel title="Calendário na contabilidade" sub="Escolha em quais competências compartilhar os totais. Horários, notas e registros diários ficam no espaço pessoal.">
+      {links.data?.map(link=><p className="padded" key={link.company_id}><Check size={15}/> Vínculo contínuo com {targets.find(t=>t.id===link.company_id)?.name??'espaço compartilhado'} desde {monthLabel(link.starts_on)}.</p>)}
+      {!share?<div className="padded"><button className="secondary" onClick={()=>setShare(true)}><Send size={15}/> Gerenciar compartilhamento</button></div>:
         <form className="history-edit" onSubmit={e=>{
-          e.preventDefault();const f=new FormData(e.currentTarget);
-          void execute(async()=>{await result(db.rpc('share_private_month',{c,target,m:month,basis:f.get('basis')}));setShare(false);},'Total enviado à contabilidade.');
+          e.preventDefault();
+          const ongoing=['ongoing','stop'].includes(shareMode);
+          const calendar=ongoing||['calendar','disconnect'].includes(shareMode);
+          const enabled=shareMode==='ongoing'||shareMode==='calendar';
+          void execute(async()=>{
+            await result(calendar?db.rpc(ongoing?'connect_future_payroll':'connect_payroll_calendar',{c,target,m:month,enabled}):
+              db.rpc('share_private_month',{c,target,m:month,basis:shareMode}));
+            if(ongoing)await links.refetch();
+            setShare(false);
+          },ongoing?(enabled?'Vínculo automático ativado para este mês e os seguintes.':'Vínculo automático encerrado.'):calendar?(enabled?'Calendário vinculado a esta competência.':'Calendário desvinculado.'):'Total enviado à contabilidade.');
         }}>
           <label className="field"><span>Espaço de destino</span><select required value={target} onChange={e=>setTarget(e.target.value)}>
             {targets.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-          <label className="field"><span>O que enviar</span><select name="basis"><option value="hours">Total de horas</option><option value="gross">Valor bruto</option></select></label>
-          <button className="primary" disabled={busy||!actual.length}>Confirmar envio</button>
+          <label className="field"><span>Ação</span><select value={shareMode} onChange={e=>setShareMode(e.target.value)}>
+            <option value="ongoing">Vincular este mês e os próximos</option><option value="calendar">Vincular somente esta competência</option>
+            <option value="stop">Desvincular este mês e os próximos</option>
+            <option value="hours">Enviar total de horas uma vez</option><option value="gross">Enviar bruto uma vez</option>
+            <option value="disconnect">Desvincular calendário do mês</option>
+          </select></label>
+          <button className="primary" disabled={busy||!target||(!actual.length&&['hours','gross'].includes(shareMode))}>Confirmar</button>
         </form>}
     </Panel>}
     {error&&<p className="error" role="alert">{error}</p>}{message&&<p className="notice" role="status">{message}</p>}

@@ -3,6 +3,7 @@ import {brl,monthLabel,type Data} from './data';
 import {latestReportedReserve,moneyNumber,totalKnown,type DeductionKey,type MonthlyPerson,type periodFigures,type RoutineData} from './routine-data';
 import {Panel,Table} from './ui';
 import type {History} from './workspace-data';
+import {FinancialChart} from './financial-chart';
 
 type YearRow={m:string}&ReturnType<typeof periodFigures>;
 const fieldLabels:Record<DeductionKey,string>={inss:'INSS',business:'Empresa',tax:'Impostos',bonus:'Décimo terceiro',other:'Outros'};
@@ -28,7 +29,6 @@ export function AnnualDashboard({year,yearRows,yearSelector,people,routine,histo
   data:Data;gotoMonth:(m:string)=>void}){
   const [selected,select]=useState('');
   const person=people.find(p=>p.id===selected);
-  const months=yearRows.map(r=>r.m.slice(5,7));
   const series=yearRows.map(r=>r.people.find(p=>p.id===selected));
   const gross=series.map(p=>p?.gross??null),net=series.map(p=>p?.net??null);
   const available=gross.filter((n):n is number=>n!==null);
@@ -64,15 +64,21 @@ export function AnnualDashboard({year,yearRows,yearSelector,people,routine,histo
       <dl className="annual-kpis">{info.map(([name,n])=><div key={name}><dt>{name}</dt><dd>{money(n)}</dd></div>)}</dl>
     </Panel>
     {person?<div className="individual-grid">
-      <Chart title="Remuneração por competência" dates={months} series={[{label:'Bruta',values:gross},{label:'Líquida',values:net}]}/>
+      <Panel title="Remuneração por competência">
+        <FinancialChart rows={yearRows.map(({m},i)=>({month:m,values:[gross[i],net[i]]}))}
+          labels={['Bruta','Líquida']} palette={['gross','net']} onMonth={gotoMonth} line/>
+      </Panel>
       <Chart title="Composição dos abatimentos aplicados" dates={keys.map(k=>fieldLabels[k])} series={[{label:'Aplicado',values:totals}]}/>
-      <Chart title="Evolução da reserva de décimo terceiro" dates={months} series={[
-        {label:'Contribuição confirmada',values:yearRows.map(r=>confirmed(person,'bonus',r.m))},
-        {label:'Saldo informado na competência',values:yearRows.map(r=>{const s=snapshot(person,r.m);return s?.competence===r.m?moneyNumber(s.amount):null;})},
-      ]}/>
-    </div>:<Chart title="Comparativo mensal · remuneração bruta" dates={months} series={people.map(p=>({
-      label:p.name,values:yearRows.map(r=>r.people.find(x=>x.id===p.id)?.gross??null),
-    }))}/>}
+      <Panel title="Evolução da reserva de décimo terceiro">
+        <FinancialChart rows={yearRows.map(({m})=>{
+          const position=snapshot(person,m);
+          return {month:m,values:[confirmed(person,'bonus',m),position?.competence===m?moneyNumber(position.amount):null]};
+        })} labels={['Contribuição confirmada','Saldo informado']} palette={['savings','reserve']} onMonth={gotoMonth}/>
+      </Panel>
+    </div>:<Panel title="Comparativo mensal · remuneração bruta">
+      <FinancialChart rows={yearRows.map(r=>({month:r.m,values:people.map(p=>r.people.find(x=>x.id===p.id)?.gross??null)}))}
+        labels={people.map(p=>p.name)} palette={['gross','extra','savings']} onMonth={gotoMonth}/>
+    </Panel>}
     <Panel title="Competências"><Table sticky headers={person?
       ['Mês','Bruto','Líquido','Abatimentos aplicados','Despesas confirmadas','Décimo terceiro confirmado']:
       ['Mês',...people.map(p=>p.name+' · bruto'),'Líquido','Despesas','Impostos','Contribuições']}

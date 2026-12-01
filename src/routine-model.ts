@@ -32,8 +32,8 @@ export function peopleForMonth(data:Data,routine:RoutineData,history:History[],m
       bonus:moneyNumber(r?.applied_bonus)??fields.bonus,other:moneyNumber(r?.applied_other)??fields.other};
     return {id:v.professional_id,name,box:v.bonus_reserve,history:!!historic,record:r,
       hourly:moneyNumber(historic?historic.details.hourly:r?.hourly??standard?.hourly),
-      days:moneyNumber(historic?.details.days)??(r?.hours!=null&&Number(r.daily_hours)>0?Number(r.hours)/Number(r.daily_hours):null),
-      hours:moneyNumber(historic?historic.details.hours:r?.hours??old?.hours),gross:moneyNumber(historic?historic.amount:r?.gross??old?.gross),
+      days:moneyNumber(historic?.details.days)??moneyNumber(r?.effective_days)??(r?.hours!=null&&Number(r.daily_hours)>0?Number(r.hours)/Number(r.daily_hours):null),
+      hours:moneyNumber(historic?historic.details.hours:r?.effective_hours??r?.hours??old?.hours),gross:moneyNumber(historic?historic.amount:r?.gross??old?.gross),
       rate:moneyNumber(historic?historic.details.tax_rate:r?.tax_rate??standard?.tax_rate),
       tax:moneyNumber(historic?historic.details.tax:r?.tax??old?.tax),
       net:historic?getStatement('total'):moneyNumber(r?.net??old?.net),planned:fields,applied};
@@ -49,7 +49,7 @@ export function periodFigures(data:Data,routine:RoutineData,history:History[],m:
   const expenses=totalKnown([...archived.map(r=>Math.abs(Number(r.amount))),...current.map(r=>Number(r.amount)),...titles.map(t=>Number(t.amount))]);
   const paid=totalKnown([...archived.filter(r=>r.details.confirmed_paid===true).map(r=>Math.abs(Number(r.amount))),
     ...current.filter(r=>r.payment_id).map(r=>Number(r.amount)),...titles.filter(t=>Number(t.settled)>0).map(t=>Number(t.settled))]);
-  const pending=totalKnown([...current.filter(r=>!r.payment_id).map(r=>Number(r.amount)),...titles.filter(t=>Number(t.outstanding)>0).map(t=>Number(t.outstanding))]);
+  const pending=totalKnown([...archived.filter(r=>r.details.confirmed_paid!==true).map(r=>Math.abs(Number(r.amount))),...current.filter(r=>!r.payment_id).map(r=>Number(r.amount)),...titles.filter(t=>Number(t.outstanding)>0).map(t=>Number(t.outstanding))]);
   const deposit=totalKnown([...routine.deposits.filter(r=>r.month===m&&!r.correction_id).map(r=>Number(r.amount)),
     ...(routine.contributions??[]).filter(r=>r.month===m&&!r.cancelled_at).map(r=>Number(r.amount))]);
   return {people,expenses,paid,pending,deposit,tax:totalKnown(people.map(p=>p.tax)),net:totalKnown(people.map(p=>p.net)),hasData:people.some(p=>p.gross!==null)||expenses!==null||deposit!==null};

@@ -176,7 +176,6 @@ export function IncomeSources({company,income,data,month,refresh,writable,legacy
   refresh:()=>Promise<unknown>;writable:boolean;legacy?:React.ReactNode}){
   const [editor,setEditor]=useState<{source?:IncomeSource;newTerm:boolean}>();
   const [mode,setMode]=useState<IncomeTerm['mode']>('fixed'),[status,setStatus]=useState(''),[busy,setBusy]=useState(false);
-  const [view,setView]=useState(''),[confirm,setConfirm]=useState<string>();
   const [monthly,setMonthly]=useState<IncomeSource>();
   const current=editor?.source&&termAt(income,editor.source.id,'9999-12-31');
   const forecasts=sourceForecast(income,month,data.work);
@@ -209,27 +208,25 @@ export function IncomeSources({company,income,data,month,refresh,writable,legacy
           <small>{term?incomeLabels[term.mode]:'Histórico informado'} · {source.active?'Ativa':'Inativa'}</small>
           <p>{forecast?.net!=null?brl(forecast.net)+' líquidos previstos':term?.hourly?brl(term.hourly)+' por hora':forecast?.gross!=null?brl(forecast.gross)+' brutos · líquido em aberto':'—'}</p>
           <small>{fmtDate(source.starts_on)}{source.ends_on?' a '+fmtDate(source.ends_on):''}{term?.payday?' · dia '+term.payday:''}</small>
-          <div className="row-actions">{writable&&<><button className="subtle" onClick={()=>edit(source,false)}>Editar</button>
-            <button className="subtle" onClick={()=>edit(source)}>Nova vigência</button>
-            {terms.some(t=>t.mode==='hourly')&&<button className="secondary" onClick={()=>setMonthly(source)}>Configurar valores mensais</button>}
-            {forecast&&month<=today()&&<button className="subtle" onClick={()=>setConfirm(source.id)}>Confirmar recebimento</button>}</>}
-            <button className="subtle" onClick={()=>setView(view===source.id?'':source.id)}>Histórico</button></div>
-          {view===source.id&&<div className="income-term-list">{terms.map(t=><p key={t.effective+Boolean(t.month_only)}>{fmtDate(t.effective)} · {t.month_only?'Configuração mensal':incomeLabels[t.mode]} · {shown(t.net??t.hourly??t.gross)}</p>)}
-            <p>{income.history.filter(row=>row.source_id===source.id).length} competências no histórico de remuneração.</p></div>}
+          <div className="row-actions">{writable&&<button className="primary" onClick={()=>edit(source)}>Editar</button>}
+            {writable&&terms.some(t=>t.mode==='hourly')&&<details><summary className="subtle">Mais ações</summary><div className="ai-history-actions">
+              <button className="text" onClick={()=>setMonthly(source)}>Valores mensais</button></div></details>}</div>
         </article>;
       })}</div>
       {!income.sources.length&&!legacy&&<Empty title="Nenhuma fonte cadastrada"/>}
       {!editor&&status&&<p className="padded" role="status">{status}</p>}
     </Panel>
     {legacy&&<details className="history-alert"><summary>Configuração de remuneração anterior</summary>{legacy}</details>}
-    {editor&&<Modal title={editor.source?(editor.newTerm?'Nova vigência':'Editar fonte de renda'):'Nova fonte de renda'} onClose={()=>{if(!busy)setEditor(undefined);}}>
+    {editor&&<Modal title={editor.source?'Editar fonte de renda':'Nova fonte de renda'} onClose={()=>{if(!busy)setEditor(undefined);}}>
       <form className="dialog-form" onSubmit={e=>void submit(e)}>
+        <h3>Informações da fonte</h3>
         <label className="field">Nome da fonte<input name="name" maxLength={120} required defaultValue={editor.source?.name}/></label>
         <div className="fields-2"><label className="field">Início da fonte<input name="starts" type="date" required defaultValue={editor.source?.starts_on??today()}/></label>
           <label className="field">Encerramento (opcional)<input name="ends" type="date" defaultValue={editor.source?.ends_on??''}/></label></div>
         <label className="row-actions"><input type="checkbox" name="active" defaultChecked={editor.source?.active??true}/> Fonte ativa</label>
         {editor.newTerm&&<>
-          {editor.source&&<label className="field">Início da vigência<input type="date" name="effective" required defaultValue={today()} min={editor.source.starts_on}/></label>}
+          {editor.source&&<label className="field">Aplicar valores a partir de<input type="date" name="effective" required defaultValue={today()} min={editor.source.starts_on}/></label>}
+          <h3>Remuneração</h3>
           <div className="fields-2"><label className="field">Tipo<select value={mode} onChange={e=>setMode(e.target.value as IncomeTerm['mode'])}>
             {Object.entries(incomeLabels).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
             <label className="field">Dia habitual<input type="number" name="payday" min={1} max={31} defaultValue={current?.payday??undefined}/></label></div>
@@ -245,13 +242,12 @@ export function IncomeSources({company,income,data,month,refresh,writable,legacy
             <label className="field">Intervalo em minutos<input type="number" name="pause" required min="0" max="1439" defaultValue={current?.break_minutes??60}/></label>
           </div><fieldset><legend>Dias habituais</legend><div className="day-checks">{['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map((d,i)=>
             <label key={d}><input name="weekday" type="checkbox" value={1<<i} defaultChecked={Boolean((current?.weekdays??62)&(1<<i))}/>{d}</label>)}</div></fieldset></>}
-          {(mode==='fixed'||mode==='hourly')&&<div className="fields-2"><label className="field">Desconto fixo<input name="fixed" inputMode="decimal" defaultValue={inputMoney(current?.fixed_deduction)}/></label>
-            <label className="field">Desconto percentual<input name="percent" inputMode="decimal" defaultValue={inputMoney(current?.percent_deduction)}/></label></div>}
+          {(mode==='fixed'||mode==='hourly')&&<><h3>Descontos</h3><div className="fields-2"><label className="field">Desconto fixo<input name="fixed" inputMode="decimal" defaultValue={inputMoney(current?.fixed_deduction)}/></label>
+            <label className="field">Desconto percentual<input name="percent" inputMode="decimal" defaultValue={inputMoney(current?.percent_deduction)}/></label></div></>}
         </>}
         {status&&<p className="error" role="alert">{status}</p>}<footer><button className="primary" disabled={busy}>{busy?'Salvando…':'Salvar fonte'}</button></footer>
       </form>
     </Modal>}
-    {confirm&&<IncomeReceiptEditor {...{company,month,income,data,refresh}} source={confirm} close={()=>setConfirm(undefined)}/>}
     {monthly&&<MonthlyIncome {...{company,income,month,refresh}} source={monthly} close={()=>setMonthly(undefined)}/>}
   </>;
 }

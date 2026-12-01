@@ -1,8 +1,8 @@
 import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import type {Session} from '@supabase/supabase-js';
-import {Sparkles,Palette,ChevronRight,Search,LogOut,BriefcaseBusiness,Calculator,Calendar,CalendarDays,ChartNoAxesCombined,ChevronDown,Clock,History,Home,LayoutDashboard,Lock,Moon,
-  PanelLeftClose,PanelLeftOpen,PiggyBank,Plus,ReceiptText,Settings,Sheet,Star,Sun,Table2,UserRound,UsersRound,Wallet} from 'lucide-react';
+import {Menu,X,Sparkles,Palette,ChevronRight,Search,LogOut,BriefcaseBusiness,Calculator,Calendar,CalendarDays,ChartNoAxesCombined,ChevronDown,Clock,History,Home,LayoutDashboard,Lock,Moon,
+  PanelLeftClose,PanelLeftOpen,PiggyBank,Plus,ReceiptText,Settings,Sheet,Star,Sun,Table2,UserRound,Wallet} from 'lucide-react';
 import {authMessage} from './auth-feedback';
 import {db,fmtDate,isAdmin,lastDay,list,loadCompany,result,shifted,supabase,today,type Member} from './data';
 import {Entries,OperationDetail,SettingsDesk,Summary,Tables,settingsTabs,tableTabs,type Open} from './desk';
@@ -14,9 +14,10 @@ import {Accounting} from './accounting';
 import {PersonalHours} from './personal-hours';
 import {getClock,getRoutine,type DayStatus} from './routine-data';
 import {operationRows,type Operation} from './operations';
-import {Appearance,Members,Profile,applyAccent,defaultAccent} from './profile';
+import {Appearance,Profile,applyAccent,defaultAccent} from './profile';
+import {accentProperties} from './accent';
 import {SheetCatalog} from './sheets';
-import {Brand,Modal,Panel,type Range} from './ui';
+import {Brand,Empty,Modal,Panel,type Range} from './ui';
 import {Expenses,PaySettings,PersonalSummary} from './personal-finance';
 import {PersonalReserves} from './personal-reserves';
 import {IncomeSources} from './personal-income';
@@ -36,14 +37,14 @@ const clockLink=['horas','Horas trabalhadas',Clock] as const;
 const personalLinks=[['resumo','Resumo',LayoutDashboard],['historico-financeiro','Histórico financeiro',ChartNoAxesCombined],['movimentacoes','Meus gastos',ReceiptText],['caixinhas','Caixinhas e metas',PiggyBank],
   ['calendario','Agenda financeira',Calendar],['planilhas','Minhas planilhas',Sheet]] as const;
 const assistantLink=['finance-ai','Finance AI',Sparkles] as const;
-const settingsLinks=[['configuracoes','Configurações',Settings],['membros','Membros e acessos',UsersRound],['aparencia','Aparência',Palette],['perfil','Meu perfil',UserRound]] as const;
+const settingsLinks=[['configuracoes','Configurações',Settings],['aparencia','Aparência',Palette],['perfil','Meu perfil',UserRound]] as const;
 const captions:Record<string,string>={resumo:'Saldos, compromissos e atalhos.',contabilidade:'Histórico por competência e registros atuais.',
   movimentacoes:'Registre suas despesas e acompanhe para onde vai seu dinheiro.',planilhas:'Tabelas integradas e planilhas personalizadas.',
   horas:'Jornadas, intervalos e remuneração por mês.',caixinhas:'Reservas previstas, saldos informados e movimentos realizados.',
   mes:'Contabilidade da competência.',anual:'Remunerações, despesas, impostos e reservas registrados no ano.',
   contas:'Obrigações recorrentes, despesas e confirmação de pagamentos.',historico:'Acesse a contabilidade de cada competência.',
   calendario:'Abra um dia para consultar e cadastrar registros.',configuracoes:'Cadastros e preferências do espaço.',
-  membros:'Gerencie quem pode acessar e editar este espaço.',perfil:'Sua identidade e preferências pessoais.',
+  perfil:'Sua identidade e preferências pessoais.',
   aparencia:'Personalize o tema, a cor de destaque e a barra lateral.',
   'finance-ai':'Consultas e simulações privadas com cálculos da plataforma.'};
 const readRoute=()=>{
@@ -76,6 +77,17 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
   const [dialog,setDialog]=useState<Dialog>();
   const [detail,setDetail]=useState<Operation>();
   const [message,setMessage]=useState(''),[prefError,setPrefError]=useState('');
+  const [mobileMenu,setMobileMenu]=useState(false);
+  const mobileDialog=useRef<HTMLDialogElement>(null);
+  const mobileTrigger=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    if(!mobileMenu)return;
+    mobileDialog.current?.showModal();
+    const wide=window.matchMedia('(min-width:741px)');
+    const close=()=>{if(wide.matches)setMobileMenu(false);};
+    wide.addEventListener('change',close);
+    return ()=>{wide.removeEventListener('change',close);mobileTrigger.current?.focus();};
+  },[mobileMenu]);
   const [assistantOpen,setAssistantOpen]=useState(false);
   const [searchOpen,setSearchOpen]=useState(false),[search,setSearch]=useState('');
   const [collapsed,setCollapsed]=useState(()=>localStorage.getItem('financas:menu')==='collapsed');
@@ -129,8 +141,8 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
     ...(reminders.data??[]).map((r):Operation=>({id:'lembrete-'+r.id,day:r.day,kind:'reminder',description:r.label,category:'Lembretes',
       amount:r.event_amount??null,status:r.done?'settled':'open',responsible:'',notes:r.description,reminder:r}))],[records,history.data,reminders.data]);
   const {tab}=route;
-  const mainLinks=routine.data?routineLinks:shared?sharedLinks:[...personalLinks.slice(0,4),...(clock.data?[clockLink]:[]),...personalLinks.slice(4),assistantLink];
-  const links=[...mainLinks,...settingsLinks.filter(l=>shared||l[0]!=='membros')];
+  const mainLinks=routine.data?routineLinks:shared?sharedLinks:[...personalLinks.slice(0,4),clockLink,...personalLinks.slice(4),assistantLink];
+  const links=[...mainLinks,...settingsLinks];
   const section=routine.data&&(route.section==='resumo'||route.section==='contabilidade')?'mes':
     links.some(l=>l[0]===route.section)||!routine.data&&route.section==='movimentacoes'?route.section:routine.data?'mes':'resumo';
   const title=links.find(l=>l[0]===section)?.[1]??'Movimentações';
@@ -142,7 +154,7 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
   const display=verifiedPrefs?.display_name||member.name;
   const assistantButton=useRef<HTMLButtonElement>(null);
   function closeAssistant(){setAssistantOpen(false);assistantButton.current?.focus();}
-  function clear(){setDialog(undefined);setDetail(undefined);setMessage('');setAssistantOpen(false);setSearchOpen(false);}
+  function clear(){setMobileMenu(false);setDialog(undefined);setDetail(undefined);setMessage('');setAssistantOpen(false);setSearchOpen(false);}
   function navigate(path:string,day?:string){
     if(!canLeaveEdits())return;
     if(day||path==='mes'||path==='horas')setMonth(day??today(),true);
@@ -209,7 +221,7 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
     if(themeChoice==='system')media.addEventListener('change',resolve);
     return ()=>media.removeEventListener('change',resolve);
   },[themeChoice,setTheme]);
-  useEffect(()=>{applyAccent(accent,theme);return ()=>{for(const key of ['--user-accent','--accent','--accent-ink'])document.documentElement.style.removeProperty(key);};},[accent,theme]);
+  useEffect(()=>{applyAccent(accent,theme);return ()=>{for(const key of accentProperties)document.documentElement.style.removeProperty(key);};},[accent,theme]);
   useEffect(()=>{if(!message)return;const timer=setTimeout(()=>setMessage(''),3300);return ()=>clearTimeout(timer);},[message]);
   useEffect(()=>{localStorage.setItem('financas:menu',collapsed?'collapsed':'open');},[collapsed]);
   useEffect(()=>{
@@ -244,36 +256,39 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
   const routineTabs:Record<string,string>={payables:'contas',payroll:'mes',deductions:'mes',reserves:'caixinhas',recurring:'contas',annual:'contas'};
   const menu=(items:typeof links)=>items.map(([id,label,Icon])=><a key={id} href={'#'+id} aria-current={id===section&&!(id==='planilhas'&&favoriteIds.includes(tab??''))?'page':undefined}
     aria-label={label} title={label} onClick={e=>{e.preventDefault();navigate(id);}}><Icon size={17}/><span>{label}</span></a>);
-  return <div className={'desk-shell workspace-next'+(collapsed?' compact-nav':'')} data-sidebar={sidebarStyle}>
-    <aside className="desk-sidebar">
-      <div className="sidebar-head"><Brand/><button className="icon collapse-trigger" onClick={()=>setCollapsed(!collapsed)} aria-label={collapsed?'Expandir menu':'Recolher menu'}>{collapsed?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}</button></div>
-      <details className="space-menu"><summary aria-label="Selecionar espaço">{shared?<SpaceIcon size={17}/>:<Lock size={17}/>}<span>{space?.name??'Seus espaços'}</span><ChevronDown size={14}/></summary>
+  const sidebar=<aside className="desk-sidebar">
+      <div className="sidebar-head"><Brand/>{mobileMenu?<button className="icon" aria-label="Fechar navegação" onClick={()=>setMobileMenu(false)}><X size={18}/></button>:<button className="icon collapse-trigger" onClick={()=>setCollapsed(!collapsed)} aria-label={collapsed?'Expandir menu':'Recolher menu'}>{collapsed?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}</button>}</div>
+      <details className="space-menu"><summary aria-label="Selecionar espaço"><i className="workspace-emblem"><SpaceIcon size={18}/></i><span><small>{shared?'Compartilhado':'Pessoal'}</small><strong>{space?.name??'Seus espaços'}</strong></span><ChevronDown size={14}/></summary>
         <div className="space-choices"><small>Pessoal</small>{available.filter(s=>s.kind==='personal').map(s=><button className="personal-space-choice" key={s.id} aria-pressed={s.id===company} onClick={e=>{e.currentTarget.closest('details')!.open=false;selectSpace(s.id);}}><Lock size={15}/>{s.name}</button>)}
           {available.some(s=>s.kind==='shared')&&<small>Compartilhados</small>}{available.filter(s=>s.kind==='shared').map(s=><button key={s.id} aria-pressed={s.id===company} onClick={e=>{e.currentTarget.closest('details')!.open=false;selectSpace(s.id);}}><BriefcaseBusiness size={15}/>{s.name}</button>)}
           {isAdmin(member)&&<><small>Gerenciamento</small><button onClick={e=>{e.currentTarget.closest('details')!.open=false;navigate('configuracoes');}}><Settings size={15}/> Gerenciar espaço atual</button></>}
-          {shared&&isAdmin(member)&&<button onClick={()=>navigate('membros')}><UsersRound size={15}/> Convidar pessoas</button>}
         </div>
       </details>
-      <nav aria-label={shared?'Páginas do espaço':'Finanças pessoais'}>{menu(mainLinks.filter(([id])=>id!=='finance-ai'))}</nav>
-      {!shared&&<nav className="assistant-nav" aria-label="Assistente">{menu([assistantLink])}</nav>}
+      <div className="sidebar-navigation"><small className="nav-caption">Financeiro</small>
+        <nav aria-label={shared?'Páginas do espaço':'Finanças pessoais'}>{menu(mainLinks.filter(([id])=>!['finance-ai','calendario','planilhas','horas'].includes(id)))}</nav>
+        <small className="nav-caption">Ferramentas</small>
+        <nav aria-label="Ferramentas">{menu(mainLinks.filter(([id])=>['calendario','planilhas','horas','finance-ai'].includes(id)))}</nav></div>
       {!!favoriteSheets.length&&<div className="nav-favorites"><small>Favoritas</small><nav aria-label="Planilhas favoritas">{favoriteSheets.map(s=>
         <a key={s.id} href={'#planilhas/'+s.id} title={s.name} aria-current={section==='planilhas'&&tab===s.id?'page':undefined} onClick={e=>{e.preventDefault();navigate('planilhas/'+s.id);}}><Star size={15}/><span>{s.name}</span></a>)}</nav></div>}
       <nav className="space-footer icon-footer" aria-label="Configurações e perfil">
-        {menu(settingsLinks.filter(l=>shared||l[0]!=='membros'))}{themeButton()}
+        {menu(settingsLinks.filter(([id])=>id!=='perfil'))}{themeButton()}
         <button className="icon" title="Sair" aria-label="Sair" onClick={signOut}><LogOut size={17}/></button>
       </nav>
       <details className="sidebar-profile"><summary className="sidebar-account" title="Menu do perfil" aria-label="Menu do perfil">
-        <span className="account-avatar">{profileAvatar}</span><span className="sidebar-name"><strong>{display}</strong><small>{space?.name}</small></span>
+        <span className="account-avatar">{profileAvatar}</span><span className="sidebar-name"><strong>{display}</strong><small>Meu perfil</small></span><ChevronDown size={14}/>
       </summary><div className="space-choices">
         <button onClick={e=>{e.currentTarget.closest('details')!.open=false;navigate('perfil');}}><UserRound size={15}/> Meu perfil</button>
         <button onClick={signOut}><LogOut size={15}/> Sair</button>
       </div></details>
-    </aside>
+    </aside>;
+  return <div className={'desk-shell workspace-next'+(collapsed&&!mobileMenu?' compact-nav':'')} data-sidebar={sidebarStyle}>
+    {mobileMenu?<dialog ref={mobileDialog} className="mobile-nav-drawer" aria-label="Navegação do Finance"
+      onCancel={e=>{e.preventDefault();setMobileMenu(false);}} onClick={e=>{if(e.target===e.currentTarget)setMobileMenu(false);}}>{sidebar}</dialog>:sidebar}
     <div className="desk-main">
       <header className="desk-top">
-        <div className="mobile-current"><select aria-label="Espaços de trabalho" value={company} onChange={e=>selectSpace(e.target.value)}>{available.map(s=>
+        <div className="mobile-current"><button className="icon" ref={mobileTrigger} aria-label="Abrir navegação" aria-expanded={mobileMenu} onClick={()=>setMobileMenu(true)}><Menu size={19}/></button><img className="brand-logo" src="/finance.svg" alt="Finance"/><select aria-label="Espaços de trabalho" value={company} onChange={e=>selectSpace(e.target.value)}>{available.map(s=>
           <option key={s.id} value={s.id}>{s.kind==='personal'?'Privado · ':''}{s.name}</option>)}</select>
-          <select aria-label="Páginas do espaço" value={section} onChange={e=>navigate(e.target.value)}>{links.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></div>
+        </div>
         <nav className="desk-company desk-breadcrumb" aria-label="Localização"><SpaceIcon size={15}/>{space?.name??'Finance'}<ChevronRight size={13}/><strong aria-current="page">{title}</strong></nav>
         <div className="top-actions"><button className="secondary desk-search" aria-label="Buscar páginas" title="Buscar páginas (Ctrl+K)"
           onClick={()=>{setSearch('');setSearchOpen(true);}}><Search size={16}/><span>Buscar páginas</span><kbd>Ctrl K</kbd></button>{themeButton('top-theme')}</div>
@@ -319,6 +334,10 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
             {section==='horas'&&clock.data&&<><PersonalHours key={company} clock={clock.data} data={data.data} history={ctx.history}
               targets={available.filter(s=>s.kind==='shared')} displayName={display} workweek={verifiedPrefs?.workweek??62}
                 payTerms={terms.data??[]} holidays={holidays.data??[]} onHolidaySaved={()=>void holidays.refetch()} saveWorkweek={workweek=>save({workweek})} {...{month,setMonth,refresh,open,income,navigate}}/></>}
+            {section==='horas'&&!shared&&clock.isSuccess&&!clock.data&&<Panel title="Ative o calendário de horas">
+              <div className="padded"><Empty title="Configure uma fonte de renda por hora">A jornada e o valor da hora ficam disponíveis aqui assim que a fonte é criada.</Empty>
+                <button className="primary" onClick={()=>navigate('perfil',month)}>Abrir fontes de renda</button></div>
+            </Panel>}
             {section==='caixinhas'&&!routine.data&&(shared?<HistoryReserves {...{ctx,data:data.data,records,range,open,details}}/>:
               <PersonalReserves data={data.data} {...{company,range,refresh,writable}}/>)}
             {section==='movimentacoes'&&(shared?<Entries rows={records} {...{range,open,details}}/>:
@@ -346,11 +365,15 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
               {tab==='sources'?<SourceReport ctx={ctx}/>:tab==='audit'&&isAdmin(member)?<WorkspaceAudit member={member} data={data.data}/>:
                 <SettingsDesk page={tab??'settings'} data={data.data} {...{range,member,open,refresh,theme,setTheme}}/>}
             </>}
-            {section==='membros'&&shared&&<Members {...{space,member,open}} members={data.data.members}/>}
             {section==='perfil'&&<Profile prefs={verifiedPrefs} spaces={available} email={session.user.email} avatar={avatar.data} {...{save,open}} appearance={null}
               financial={!shared&&<><IncomeSources data={data.data} {...{company,income,month,writable,refresh}}/>
-                <Panel title="Configurações financeiras"><div className="padded row-actions"><button className="secondary" onClick={()=>navigate('configuracoes')}>Contas financeiras</button>
-                  {clock.data&&<button className="secondary" onClick={()=>navigate('horas',month)}>Jornada e feriados</button>}</div>{paySettings}</Panel></>}
+                <Panel title="Configurações financeiras"><div className="padded profile-finance-links">
+                  <button className="secondary" onClick={()=>navigate('configuracoes')}><span><strong>Minhas contas</strong><small>Saldos e contas financeiras</small></span><span>›</span></button>
+                  <button className="secondary" onClick={()=>navigate('movimentacoes/bancos')}><span><strong>Open Finance</strong><small>Conexões bancárias e importação</small></span><span>›</span></button>
+                  <button className="secondary" onClick={()=>navigate('horas',month)}><span><strong>Jornada de trabalho</strong><small>Horários e valores por mês</small></span><span>›</span></button>
+                  <button className="secondary" onClick={()=>navigate('calendario')}><span><strong>Feriados</strong><small>Dias de trabalho e exceções</small></span><span>›</span></button>
+                  <button className="secondary" onClick={()=>navigate('aparencia')}><span><strong>Preferências financeiras</strong><small>Aparência e comportamento</small></span><span>›</span></button>
+                </div></Panel></>}
               logout={()=>{if(canLeaveEdits())logout();}}/>}
           </div>}
       </main>
@@ -375,7 +398,7 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
     {dialog&&data.data&&<Suspense fallback={null}><FinanceDialog key={company+JSON.stringify(dialog)} dialog={dialog} data={data.data}
       company={company} month={month} onClose={()=>{setDialog(undefined);refresh(false);}} onChange={open}
       onSaved={()=>{setDialog(undefined);refresh();}} admin={isAdmin(member)} readOnly={!writable}
-      invite={async()=>{navigate('membros');}}
+      invite={async()=>{throw new Error('Convites indisponíveis.');}}
       password={async password=>{const {error}=await supabase.auth.updateUser({password});if(error)throw new Error(authMessage(error,'Não foi possível atualizar a senha.'));}}/></Suspense>}
   </div>;
 }

@@ -10,7 +10,7 @@ import {Empty,Modal,Pagination,Panel,Table,inRange,type Range} from './ui';
 export type Open=(d:Dialog)=>void;
 export const tableTabs=[['payables','Contas a pagar'],['receivables','Contas a receber'],['work','Horas trabalhadas'],
   ['payroll','Remunerações'],['deductions','Abatimentos'],['reserves','Caixinhas'],['activity','Movimentações']] as const;
-export const settingsTabs=[['settings','Empresa e usuários'],['categories','Categorias'],['accounts','Contas'],['recurring','Recorrências'],
+export const settingsTabs=[['settings','Espaço de trabalho'],['categories','Categorias'],['accounts','Contas'],['recurring','Recorrências'],
   ['settings-reserves','Tipos de caixinha'],['preferences','Preferências']] as const;
 export const newBtn=(text:string,action:()=>void)=><button className="primary" onClick={action}><Plus size={17}/>{text}</button>;
 const editBtn=(text:string,action:()=>void)=><button className="subtle" onClick={action}>{text}</button>;

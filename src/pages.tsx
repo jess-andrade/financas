@@ -1,5 +1,5 @@
 import {Plus} from 'lucide-react';
-import {brl,fmtDate,isAdmin,nameOf,roleName,sum,type Data,type Member} from './data';
+import {brl,fmtDate,isAdmin,nameOf,sum,type Data,type Member} from './data';
 import type {Dialog} from './forms';
 import {Empty,Panel,Table} from './ui';
 
@@ -26,9 +26,6 @@ export default function Pages({page,data,member,open}:Props){
   </Panel>;
   if(page==='settings')return <><Panel title="Dados da empresa" sub="Configuração do espaço de trabalho" action={admin&&<button className="secondary" onClick={()=>open({kind:'company'})}>Editar</button>}>
     <div className="padded"><strong>{data.company.name}</strong><p>Real brasileiro · America/Bahia</p></div></Panel>
-    <Panel title="Usuários e permissões" action={admin&&add('Convidar usuário',()=>open({kind:'invite'}))}><Table headers={['Nome','Permissão','Acesso','']} rows={data.members.map(m=>[
-      m.name,roleName[m.role],m.password_pending?'Senha inicial pendente':'Ativo',
-      admin&&m.user_id!==member.user_id&&<button className="subtle" onClick={()=>open({kind:'memberRole',member:m})}>Alterar permissão</button>])}/></Panel>
     <Panel title="Profissionais e parâmetros" action={admin&&<div className="row-actions"><button className="secondary" onClick={()=>open({kind:'rate'})}>Nova vigência</button>{add('Novo profissional',()=>open({kind:'professional'}))}</div>}>
       <Table headers={['Profissional','Valor hora','Jornada','Impostos','Vigente desde']} rows={data.rates.map(r=>[
         nameOf(data.professionals,r.professional_id),brl(r.hourly),r.daily_hours+' h',r.tax_rate+'%',fmtDate(r.valid_from)])}/></Panel></>;
