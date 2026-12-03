@@ -30,10 +30,11 @@ test('calculadora da IA interpreta expressões sem executar código',()=>{
 });
 
 test('ferramentas da IA agregam dados e calculam financiamento de forma determinística',()=>{
-  const snapshot={accounts:[{active:true,balance:1000}],reserves:[{balance:200}],categories:[{id:'food',name:'Alimentação'}],
+  const snapshot={accounts:[{id:'bank',active:true,balance:1000}],openings:[{destination_id:'bank'}],reserves:[{balance:200}],categories:[{id:'food',name:'Alimentação'}],
     titles:[{status:'open',direction:'out',amount:50,outstanding:50,due:'2026-11-10',category_id:'food'}],incomeSources:[],incomeHistory:[]};
   const overview=executeFinanceTool({name:'financial_overview',arguments:{from:'2026-11-01',to:'2026-11-30'}},snapshot);
   assert.equal(overview.expenses,50);assert.equal(overview.known_account_balance,1000);
+  assert.equal(executeFinanceTool({name:'financial_overview',arguments:{}},{...snapshot,openings:[]}).known_account_balance,null);
   const financing=executeFinanceTool({name:'simulate_financing',arguments:{price:1000,down_payment:0,monthly_rate_percent:0,installments:10}},snapshot);
   assert.equal(financing.payment,100);assert.equal(financing.total_paid,1000);
 });

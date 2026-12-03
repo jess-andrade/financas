@@ -12,13 +12,13 @@ export function Panel({title,sub,action,children}:{title:ReactNode;sub?:string;a
   return <section className="panel"><div className="panel-head"><div><h2>{title}</h2>{sub&&<p>{sub}</p>}</div>{action}</div>{children}</section>;
 }
 type Header=string|{label:string;direction?:'ascending'|'descending';sort?:()=>void};
-export function Table({headers,rows,empty,compact=false,sticky=false}:{headers:Header[];rows:ReactNode[][];empty?:string;compact?:boolean;sticky?:boolean}){
+export function Table({headers,rows,empty,compact=false,sticky=false,onRowClick}:{headers:Header[];rows:ReactNode[][];empty?:string;compact?:boolean;sticky?:boolean;onRowClick?:(index:number)=>void}){
   if(!rows.length)return <Empty title={empty}>Os registros aparecerão aqui após o lançamento.</Empty>;
   return <div className={'table-wrap'+(compact?' compact':'')+(sticky?' sticky-table':'')} tabIndex={sticky?0:undefined}
       aria-label={sticky?'Tabela com rolagem':undefined}><table><thead><tr>{headers.map((h,i)=><th key={i} scope="col" aria-sort={typeof h==='object'?h.direction:undefined}>
         {typeof h==='string'?h||<span className="sr-only">Ações</span>:h.sort?<button className="sort-head" onClick={h.sort}>
           {h.label}<span aria-hidden="true">{h.direction==='ascending'?'↑':h.direction==='descending'?'↓':'↕'}</span></button>:h.label}</th>)}</tr></thead>
-    <tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j}>{cell}</td>)}</tr>)}</tbody></table></div>;
+    <tbody>{rows.map((row,i)=><tr key={i} className={onRowClick?'selectable-row':undefined} onClick={onRowClick?e=>{if(!(e.target as Element).closest('button,input,a,label,select'))onRowClick(i);}:undefined}>{row.map((cell,j)=><td key={j}>{cell}</td>)}</tr>)}</tbody></table></div>;
 }
 export function Pagination({page,count,size,onPage}:{page:number;count:number;size:number;onPage:(page:number)=>void}){
   const last=Math.max(1,Math.ceil(count/size));

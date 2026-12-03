@@ -1,3 +1,4 @@
+import {billsForMonth} from './company-bills.ts';
 import type {Data} from './data';
 import type {History} from './workspace-data';
 import type {RoutineData,RoutinePay} from './routine-data';
@@ -41,15 +42,10 @@ export function peopleForMonth(data:Data,routine:RoutineData,history:History[],m
 }
 export function periodFigures(data:Data,routine:RoutineData,history:History[],m:string){
   const people=peopleForMonth(data,routine,history,m);
-  const archived=history.filter(r=>r.kind==='expense'&&r.competence===m&&r.amount!==null&&Number(r.amount)!==0);
-  const current=routine.expenses.filter(r=>r.month===m);
-  const cashById=new Map(data.cash.map(r=>[r.id,r]));
-  const linked=new Set(current.flatMap(r=>r.payment_id?[cashById.get(r.payment_id)?.title_id]:[]));
-  const titles=data.titles.filter(t=>t.direction==='out'&&t.status!=='cancelled'&&t.competence.startsWith(m.slice(0,7))&&!linked.has(t.id));
-  const expenses=totalKnown([...archived.map(r=>Math.abs(Number(r.amount))),...current.map(r=>Number(r.amount)),...titles.map(t=>Number(t.amount))]);
-  const paid=totalKnown([...archived.filter(r=>r.details.confirmed_paid===true).map(r=>Math.abs(Number(r.amount))),
-    ...current.filter(r=>r.payment_id).map(r=>Number(r.amount)),...titles.filter(t=>Number(t.settled)>0).map(t=>Number(t.settled))]);
-  const pending=totalKnown([...archived.filter(r=>r.details.confirmed_paid!==true).map(r=>Math.abs(Number(r.amount))),...current.filter(r=>!r.payment_id).map(r=>Number(r.amount)),...titles.filter(t=>Number(t.outstanding)>0).map(t=>Number(t.outstanding))]);
+  const bills=billsForMonth(data,routine,history,m);
+  const expenses=totalKnown(bills.map(b=>b.amount));
+  const paid=totalKnown(bills.filter(b=>b.paid>0).map(b=>b.paid));
+  const pending=totalKnown(bills.filter(b=>b.amount!==null&&b.amount>b.paid).map(b=>b.amount!-b.paid));
   const deposit=totalKnown([...routine.deposits.filter(r=>r.month===m&&!r.correction_id).map(r=>Number(r.amount)),
     ...(routine.contributions??[]).filter(r=>r.month===m&&!r.cancelled_at).map(r=>Number(r.amount))]);
   return {people,expenses,paid,pending,deposit,tax:totalKnown(people.map(p=>p.tax)),net:totalKnown(people.map(p=>p.net)),hasData:people.some(p=>p.gross!==null)||expenses!==null||deposit!==null};

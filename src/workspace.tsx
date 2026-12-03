@@ -302,7 +302,7 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
           <span className="desk-range">{fmtDate(range.start)} a {fmtDate(range.end)}</span><PeriodControl {...{range,setRange}}/></div>}
         {section==='aparencia'?appearance:section==='finance-ai'&&space?.kind==='personal'?<FinanceAIErrorBoundary key={company}>
           {data.isError&&<div className="ai-feedback" role="alert"><p>Os dados locais para simulações estão indisponíveis.</p><button className="secondary" onClick={()=>void data.refetch()}>Recarregar dados financeiros</button></div>}
-          <FinanceAI company={company} data={data.data} navigate={navigate} initialPurchase={tab==='compra'} initialGoal={tab==='meta'} income={income} reminders={reminders.data}/>
+          <FinanceAI company={company} userId={uid} data={data.data} navigate={navigate} initialPurchase={tab==='compra'} initialGoal={tab==='meta'} income={income} reminders={reminders.data}/>
         </FinanceAIErrorBoundary>:spacesQuery.error?<p className="error">{spacesQuery.error.message}</p>:!space||data.isPending||shared&&routine.isPending||!shared&&clock.isPending?<div className="skeleton hero-skeleton" role="status" aria-label="Carregando espaço"/>:
           data.error?<div className="error" role="alert">{data.error.message}<button className="text" onClick={()=>void data.refetch()}>Tentar novamente</button></div>:
           data.data&&<div key={company+'/'+section}>
@@ -391,7 +391,7 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
       {assistantOpen&&<aside id="finance-ai-panel" className="finance-ai-panel" aria-label="Chat do Finance AI"
         onKeyDown={e=>{if(e.key==='Escape'&&e.target instanceof HTMLElement&&!e.target.closest('dialog'))closeAssistant();}}>
         <header><strong>Finance AI</strong><button className="secondary" onClick={closeAssistant}>Fechar</button></header>
-        <FinanceAIErrorBoundary key={company}><FinanceAI compact company={company} data={data.data} income={income} reminders={reminders.data} navigate={navigate}/></FinanceAIErrorBoundary>
+        <FinanceAIErrorBoundary key={company}><FinanceAI compact company={company} userId={uid} data={data.data} income={income} reminders={reminders.data} navigate={navigate}/></FinanceAIErrorBoundary>
       </aside>}
     </>}
     {detail&&data.data&&<OperationDetail key={detail.id} row={detail} data={data.data} close={()=>setDetail(undefined)} {...{member,open,refresh}}/>}

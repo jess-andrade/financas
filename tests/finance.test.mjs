@@ -508,3 +508,30 @@ test('preferência da IA persiste por titular e provedor e aceita revogação',a
   await role(other);
   await assert.rejects(rpc('set_ai_preference',[personal,'openai']),/row-level security/);
 });
+
+test('histórico da IA grava cada par em ordem e de forma atômica por titular', async () => {
+  await role(admin);
+  const personal = (await rpc('ensure_personal_workspace', [])).value;
+  const save = (space, conversation, question, answer) => rpc('save_ai_turn', [space, conversation, question, answer, '{}']);
+  const countConversations = () => row('select count(*)::int n from financas.ai_conversations');
+  const before = await countConversations();
+  await assert.rejects(save(personal, null, 'Teste incompleto', ''), /check constraint/);
+  assert.deepEqual(await countConversations(), before);
+
+  const { value: conversation } = await save(personal, null, 'Qual  a\ncor?', 'Azul.');
+  assert.equal((await row('select title from financas.ai_conversations where id=$1', [conversation])).title, 'Qual a cor?');
+  assert.equal((await save(personal, conversation, 'E o número?', 'Sete.')).value, conversation);
+  await assert.rejects(save(personal, conversation, 'Resposta inválida', ''), /check constraint/);
+  const messages = () => db.query('select role, content, created_at::text from financas.ai_messages where conversation_id=$1 order by created_at', [conversation]);
+  const { rows } = await messages();
+  assert.deepEqual(rows.map(r => [r.role, r.content]), [
+    ['user', 'Qual  a\ncor?'], ['assistant', 'Azul.'], ['user', 'E o número?'], ['assistant', 'Sete.'],
+  ]);
+  assert.equal(new Set(rows.map(r => r.created_at)).size, 4);
+  assert.equal((await row('select updated_at::text from financas.ai_conversations where id=$1', [conversation])).updated_at, rows[3].created_at);
+  await assert.rejects(save(company, conversation, 'Outro espaço', 'Teste'), /Conversa indisponível/);
+
+  await role(other);
+  assert.equal((await messages()).rows.length, 0);
+  await assert.rejects(save(personal, conversation, 'Outro titular', 'Teste'), /Conversa indisponível/);
+});

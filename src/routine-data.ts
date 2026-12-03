@@ -4,7 +4,7 @@ export type RoutineConfig={company_id:string;tax_reserve:string;expense_reserve:
 export type RoutinePerson={professional_id:string;bonus_reserve:string};
 export type RoutineMonth={month:string;accounts_checked:boolean;deductions_checked:boolean};
 export type RoutinePay={professional_id:string;month:string;hourly:Amount;daily_hours:Amount;tax_rate:Amount;
-  hours:Amount|null;gross_input:Amount|null;gross:Amount|null;net:Amount|null;tax:Amount|null;deductions:Amount|null;
+  hours:Amount|null;gross_input:Amount|null;gross:Amount|null;net:Amount|null;tax:Amount|null;reported_tax?:Amount|null;estimated_tax?:Amount|null;deductions:Amount|null;
   inss:Amount;business:Amount;bonus:Amount;other:Amount;applied_inss:Amount|null;applied_business:Amount|null;
   applied_bonus:Amount|null;applied_other:Amount|null;revision:number;
   inherited_from?:string|null;rate_month?:string|null;hourly_edited?:boolean;manual_days?:Amount|null;

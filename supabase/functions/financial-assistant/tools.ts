@@ -62,7 +62,9 @@ export function executeFinanceTool(call:FinanceToolCall,data:Snapshot){
   }
   if(call.name==='financial_overview'){
     const titles=data.titles.filter(t=>t.status!=='cancelled'&&inRange(t.due,args.from,args.to)),accounts=data.accounts.filter(a=>a.active!==false);
-    return {period:{from:args.from??null,to:args.to??null},income:total(titles.filter(t=>t.direction==='in'),'amount'),expenses:total(titles.filter(t=>t.direction==='out'),'amount'),pending_expenses:total(titles.filter(t=>t.direction==='out'&&Number(t.outstanding)>0),'outstanding'),known_account_balance:accounts.length?total(accounts,'balance'):null,reserves_balance:total(data.reserves,'balance'),active_income_sources:(data.incomeSources??[]).filter(x=>x.active).length,generated_on:today()};
+    const openings=new Set((data.openings??[]).map(row=>row.destination_id));
+    const knownBalance=accounts.length>0&&accounts.every(account=>openings.has(account.id))?total(accounts,'balance'):null;
+    return {period:{from:args.from??null,to:args.to??null},income:total(titles.filter(t=>t.direction==='in'),'amount'),expenses:total(titles.filter(t=>t.direction==='out'),'amount'),pending_expenses:total(titles.filter(t=>t.direction==='out'&&Number(t.outstanding)>0),'outstanding'),known_account_balance:knownBalance,reserves_balance:total(data.reserves,'balance'),active_income_sources:(data.incomeSources??[]).filter(x=>x.active).length,generated_on:today()};
   }
   if(call.name==='spending_by_category'){
     const names=new Map(data.categories.map(x=>[x.id,String(x.name)])),grouped=new Map<string,number>();
