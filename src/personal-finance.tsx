@@ -1,6 +1,6 @@
 import {useEffect,useState,type FormEvent} from 'react';
 import {createPortal} from 'react-dom';
-import {Download,GripVertical,Plus} from 'lucide-react';
+import {ArrowDownLeft,ArrowUpRight,Download,GripVertical,Plus,Vault,Wallet} from 'lucide-react';
 import {brl,db,fmtDate,lastDay,monthLabel,nameOf,result,shifted,sum,today,type Category,type Data,type Title} from './data';
 import {Empty,Modal,Pagination,Panel,Table,type Range} from './ui';
 import {VisualFields,VisualIcon} from './visual-fields';
@@ -21,6 +21,13 @@ const initialIcons=['food','cart','home','transport','health','education','leisu
 const accents=['#5599dd','#987be0','#49b8bc','#ea9654','#48b88a','#d96ca7','#dc4c4c','#ac8e47'];
 const categoryLabel=(data:Data,id:string|null)=>id?nameOf(data.categories,id):'Não categorizado';
 const errorText=(error:unknown)=>error instanceof Error?error.message:'Não foi possível concluir. Tente novamente.';
+const indicatorIcons:Record<string,typeof Wallet>={
+  'Salário líquido previsto':ArrowDownLeft,'Gastos do mês':ArrowUpRight,'Economia líquida':Vault,'Saldo disponível':Wallet,
+};
+function IndicatorLabel({name}:{name:string}){
+  const Icon=indicatorIcons[name];
+  return <span className="indicator-label">{Icon&&<Icon size={14} aria-hidden="true"/>}{name}</span>;
+}
 
 export function ExpenseChart({data,titles,onCategory}:{data:Data;titles:Title[];onCategory:(id:string)=>void}){
   const groups=new Map<string,Title[]>();
@@ -350,13 +357,14 @@ export function PersonalSummary({data,range,clock,dayStatuses,workweek,terms,dis
       <button className="secondary" onClick={()=>navigate('finance-ai/compra')}>Simular compra</button></div></div>
     <div id="summary-indicators" className="summary-strip personal-kpis summary-financial" data-expanded={showMetrics}>{stats.map(([name,value,isMoney])=><div key={name}
       data-core={['Salário líquido previsto','Gastos do mês','Economia líquida','Saldo disponível'].includes(name)}
-      data-tone={name==='Gastos do mês'?'expense':name==='Economia líquida'?'savings':name==='Receitas realizadas'?'income':undefined}
+      data-tone={value===null?undefined:value<0||name==='Gastos do mês'?'expense':name==='Economia líquida'?'savings':
+        ['Receitas realizadas','Salário recebido','Recebimentos extras'].includes(name)?'income':undefined}
       className={['Salário líquido previsto','Economia líquida','Saldo disponível'].includes(name)?'soft-glow':undefined}>
       {name==='Recebimentos extras'?<button className="text summary-drill" onClick={()=>setReceiptHistory(true)}><span>{name}</span>
         <strong>{value===null?'—':brl(value)}</strong></button>:
         name==='Salário líquido previsto'&&forecasts.length?<button className="text summary-drill" aria-expanded={showSalary}
           title="Estimativa calculada com base nas horas previstas e nos descontos configurados para o mês." onClick={()=>setShowSalary(!showSalary)}>
-          <span>{name}</span><strong>{value===null?'—':brl(value)}</strong></button>:<><span>{name}</span>
+          <IndicatorLabel name={name}/><strong>{value===null?'—':brl(value)}</strong></button>:<><IndicatorLabel name={name}/>
         <strong>{value===null?'—':isMoney?brl(value):value.toLocaleString('pt-BR')+' h'}</strong>
         {name==='Saldo disponível'&&value===null&&<small>Saldo inicial não informado</small>}
         {name==='Salário líquido previsto'&&value===null&&<small>Competência a configurar</small>}</>}
@@ -365,14 +373,14 @@ export function PersonalSummary({data,range,clock,dayStatuses,workweek,terms,dis
       onClick={()=>setShowMetrics(value=>!value)}>{showMetrics?'Mostrar menos indicadores':'Ver todos os indicadores'}</button>
     {showSalary&&<SalaryComposition forecasts={forecasts} onSettings={()=>navigate('perfil',month)}/>}
     <div className="personal-dashboard">
-      <Panel title="Gastos por categoria" sub={previous.rows.length&&expenses.rows.length?'Mês anterior '+brl(previous.total):monthLabel(month)}>
+      <Panel variant="chart" title="Gastos por categoria" sub={previous.rows.length&&expenses.rows.length?'Mês anterior '+brl(previous.total):monthLabel(month)}>
         <ExpenseChart data={data} titles={expenses.rows} onCategory={id=>navigate('movimentacoes/'+id)}/></Panel>
-      <Panel title="Economia mensal"><FinancialChart rows={savingSeries(data.moves,month)} labels={['Aportes menos retiradas']} compact/></Panel>
-      <Panel title="Caixinhas e metas" action={<button className="subtle" onClick={()=>navigate('caixinhas')}>Ver caixinhas</button>}>
+      <Panel variant="chart" title="Economia mensal"><FinancialChart rows={savingSeries(data.moves,month)} labels={['Aportes menos retiradas']} compact line/></Panel>
+      <Panel variant="goal" title="Caixinhas e metas" action={<button className="subtle" onClick={()=>navigate('caixinhas')}>Ver caixinhas</button>}>
         <div className="padded savings-trend">{goals.map(r=><div key={r.id}><span>{r.name}</span>{Number(r.target)>0&&
           <progress className="reserve-progress" max={Number(r.target)} value={Number(r.balance)} aria-label={'Meta de '+r.name}/>}<strong>{brl(r.balance)}</strong></div>)}
           {!goals.length&&<p>Nenhuma caixinha cadastrada.</p>}</div></Panel>
-      <Panel title="Próximos pagamentos" action={<button className="subtle" onClick={()=>navigate('calendario')}>Abrir agenda</button>}>
+      <Panel variant={overdue.length?'alert':'info'} title="Próximos pagamentos" action={<button className="subtle" onClick={()=>navigate('calendario')}>Abrir agenda</button>}>
         <div className="padded personal-upcoming">{upcoming.map(({event,day},index)=>{
           const days=Math.round((Date.parse(day)-Date.parse(today()))/86400000);
           return <button key={event.id+day} className={index===0?'next-payment':undefined} onClick={()=>navigate('calendario',day)}>

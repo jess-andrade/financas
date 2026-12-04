@@ -8,8 +8,8 @@ export function Brand(){return <div className="brand"><img className="brand-logo
 export function Empty({title='Nada por aqui ainda',children}:{title?:string;children?:ReactNode}){
   return <div className="empty"><span><Inbox size={21}/></span><strong>{title}</strong>{children&&<p>{children}</p>}</div>;
 }
-export function Panel({title,sub,action,children}:{title:ReactNode;sub?:string;action?:ReactNode;children:ReactNode}){
-  return <section className="panel"><div className="panel-head"><div><h2>{title}</h2>{sub&&<p>{sub}</p>}</div>{action}</div>{children}</section>;
+export function Panel({title,sub,action,children,variant}:{title:ReactNode;sub?:string;action?:ReactNode;children:ReactNode;variant?:'chart'|'goal'|'info'|'alert'}){
+  return <section className="panel" data-variant={variant}><div className="panel-head"><div><h2>{title}</h2>{sub&&<p>{sub}</p>}</div>{action}</div>{children}</section>;
 }
 type Header=string|{label:string;direction?:'ascending'|'descending';sort?:()=>void};
 export function Table({headers,rows,empty,compact=false,sticky=false,onRowClick}:{headers:Header[];rows:ReactNode[][];empty?:string;compact?:boolean;sticky?:boolean;onRowClick?:(index:number)=>void}){

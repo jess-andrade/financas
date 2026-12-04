@@ -31,28 +31,33 @@ export function FinancialChart({rows,labels,palette,line=false,compact=false,mar
   const slot=(w-left-14)/Math.max(1,rows.length), x=(i:number)=>left+slot*(i+.5);
   const bar=Math.min(34,Math.max(1,(slot-5)/Math.max(1,active.length)));
   const selected=hover===undefined?undefined:rows[hover];
-  const area=active.length===1&&line&&rows.every(row=>row.values[active[0]]!=null);
+  const area=active.length===1&&line;
   const step=Math.max(1,Math.ceil(rows.length/Math.max(1,Math.floor((w-left)/39))));
   return <div className={'financial-chart'+(compact?' chart-compact':' chart-full')} ref={host} onMouseLeave={()=>setHover(undefined)}>
     {values.length?<div className="chart-canvas">
       <svg viewBox={'0 0 '+w+' '+h} role="group" aria-label={labels.join(', ')}>
         <defs>{active.map(i=><linearGradient key={i} id={gradientId+i} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0%" stopColor={hue(i)} stopOpacity={area ? .25 : 1}/>
-          <stop offset="100%" stopColor={hue(i)} stopOpacity={area ? .02 : .64}/>
+          <stop offset="0%" stopColor={hue(i)} stopOpacity={area ? .18 : .95}/>
+          <stop offset="100%" stopColor={hue(i)} stopOpacity={area ? .015 : .68}/>
         </linearGradient>)}</defs>
         {[max,(max+min)/2,min,0].filter((v,i,a)=>a.indexOf(v)===i).map(v=><g key={v}>
           <line x1={left-3} x2={w-9} y1={y(v)} y2={y(v)} className={v===0?'chart-baseline':'chart-grid'}/>
           <text x={left-7} y={y(v)+4} textAnchor="end">{shortMoney.format(v)}</text></g>)}
         {line&&active.map(j=>{
-          let pen=false;
-          const path=rows.map((row,i)=>{
+          const runs:{start:number;end:number;path:string}[]=[];
+          rows.forEach((row,i)=>{
             const value=row.values[j];
-            if(value==null){pen=false;return '';}
-            const command=(pen?'L':'M')+x(i)+' '+y(value);pen=true;return command;
-          }).join(' ');
+            if(value==null)return;
+            const run=runs.at(-1);
+            if(!run||run.end!==i-1){runs.push({start:i,end:i,path:'M'+x(i)+' '+y(value)});return;}
+            // Horizontal control points keep every segment within its observed price range.
+            const bend=slot*.32;
+            run.path+=' C'+(x(i-1)+bend)+' '+y(rows[i-1].values[j]!)+' '+(x(i)-bend)+' '+y(value)+' '+x(i)+' '+y(value);
+            run.end=i;
+          });
           return <g key={labels[j]}>
-            {area&&<path d={path+' L'+x(rows.length-1)+' '+y(0)+' L'+x(0)+' '+y(0)+' Z'} fill={'url(#'+gradientId+j+')'}/>}
-            <path d={path} stroke={hue(j)} fill="none" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round"/>
+            {runs.map(run=><g key={run.start}>{area&&<path d={run.path+' L'+x(run.end)+' '+y(0)+' L'+x(run.start)+' '+y(0)+' Z'} fill={'url(#'+gradientId+j+')'}/>}
+              <path d={run.path} stroke={hue(j)} fill="none" strokeWidth={2.4} strokeLinecap="round"/></g>)}
           </g>;
         })}
         {rows.map((row,i)=>{
@@ -63,11 +68,12 @@ export function FinancialChart({rows,labels,palette,line=false,compact=false,mar
             onClick={()=>onMonth?onMonth(row.month):setHover(hover===i?undefined:i)} onKeyDown={e=>{
               if(onMonth&&(e.key==='Enter'||e.key===' ')){e.preventDefault();onMonth(row.month);}
             }}>
-            {(focus||current)&&<rect x={x(i)-slot/2} y={top} width={slot} height={bottom-top} rx={5} className="chart-selected" opacity={focus?.64:.38}/>}
+            {focus&&line?<line x1={x(i)} x2={x(i)} y1={top} y2={bottom} className="chart-guide"/>:
+              (focus||current)&&<rect x={x(i)-slot/2} y={top} width={slot} height={bottom-top} rx={5} className="chart-selected" opacity={focus?.45:.22}/>}
             {active.map((j,position)=>{
               const value=row.values[j];if(value==null)return null;
               const fill=hue(j);
-              return line?<circle key={j} cx={x(i)} cy={y(value)} r={focus?4.8:3.3} fill={fill} stroke="var(--panel)" strokeWidth={1.5}/>:
+              return line?<circle key={j} cx={x(i)} cy={y(value)} r={focus?4.8:2.8} fill={fill} stroke="var(--panel)" strokeWidth={1.3}/>:
                 <rect key={j} x={x(i)+(position-active.length/2)*bar} y={Math.min(y(0),y(value))-(value===0?1:0)}
                   width={Math.max(1,bar-2)} height={Math.max(2,Math.abs(y(0)-y(value)))} rx={4} fill={'url(#'+gradientId+j+')'}/>;
             })}

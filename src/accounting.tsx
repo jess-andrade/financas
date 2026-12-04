@@ -1,4 +1,4 @@
-import {billsForMonth,historicalPaid} from './company-bills';
+import {billsForMonth,historicalPaid,importedBills,scheduleFor} from './company-bills';
 import {monthlyMatrix,reportedTax,sourceMatrix,type SourceRow} from './accounting-export';
 import {ObligationBoard} from './obligation-board';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
@@ -105,8 +105,10 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
       let matrix=section==='anual'||section==='historico'?annual:section==='contas'?bills:section==='caixinhas'?boxesRows:
         monthlyMatrix(monthLabel(month),people,entries,p=>resolveReserve(p.box,month));
       if(section==='mes'&&known){
-        const source=await result<{raw_rows:SourceRow[]}|null>(db.from('history_sources').select('raw_rows')
-          .eq('company_id',c).eq('competence',month).ilike('filename','Contabilidade%').maybeSingle());
+        const sources=await result<{fingerprint:string;raw_rows:SourceRow[]}[]>(db.from('history_sources').select('fingerprint,raw_rows')
+          .eq('company_id',c).eq('competence',month).ilike('filename','Contabilidade%').order('filename'));
+        const original=history.find(r=>r.competence===month&&r.kind==='payroll')?.fingerprint;
+        const source=sources.find(s=>s.fingerprint===original)??sources[0];
         if(source){
           matrix=sourceMatrix(source.raw_rows);
           const extras=entries.filter(b=>!b.imported);
@@ -212,8 +214,16 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
   const currentExpenses=routine.expenses.filter(r=>r.month===month);
   const linkedTitles=new Set(currentExpenses.flatMap(r=>r.payment_id?[data.cash.find(c=>c.id===r.payment_id)?.title_id]:[]));
   const otherExpenses=data.titles.filter(t=>t.direction==='out'&&t.competence.startsWith(month.slice(0,7))&&t.status!=='cancelled'&&!linkedTitles.has(t.id));
-  const importedExpenses=historyFor('expense').filter(r=>r.amount!==null&&Number(r.amount)!==0);
+  const importedExpenses=importedBills(history,routine.obligations,month);
   const importedSavings=historyFor('balance').filter(r=>r.details.position==='final');
+  const taxTitles=data.titles.filter(t=>t.direction==='out'&&t.competence.slice(0,7)===month.slice(0,7)&&
+    t.status!=='cancelled'&&nameOf(data.categories,t.category_id)==='Impostos');
+  const reportedTaxes=people.map(reportedTax);
+  const taxSummary=[
+    ['Estimativa pela alíquota',totalKnown(people.map(p=>moneyNumber(p.record?.estimated_tax)))],
+    ['Valor informado',totalKnown(reportedTaxes)],
+    ['Pagamentos de impostos registrados',totalKnown(taxTitles.map(t=>Number(t.settled)))],
+  ] as const;
 
   const relevant=known||!!currentMonth;
   const alerts=[
@@ -259,8 +269,9 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
   const expensesBlock=<div id="monthly-expenses"><Panel title="Contas da empresa" sub={report.expenses===null?'Nenhuma despesa informada':amount(report.expenses)+' em contas da competência'}
     action={writable&&<button className="secondary" onClick={()=>known?open({kind:'title',direction:'out'}):setOverlay({kind:'expense'})}><Plus size={16}/> Adicionar despesa</button>}>
     <Table sticky headers={['Conta','Frequência','Valor','Status','Pagamento','Pagador','Observação']} rows={[
-      ...importedExpenses.map(r=>[r.label,'Histórico',brl(Math.abs(Number(r.amount))),historicalPaid(r)?paid:pending,
-        <span title="Pagamento histórico confirmado; data não informada">Data não informada</span>,'Não informado','Histórico · linha '+r.source_line]),
+      ...importedExpenses.map(r=>[r.label,scheduleFor(r.label,routine.obligations)?.annual_month?'Anual':'Histórico',
+        brl(Math.abs(Number(r.amount))),historicalPaid(r)?paid:'Sem confirmação',
+        r.confirmed_day?fmtDate(r.confirmed_day):'Data não informada','Não informado','Histórico · linha '+r.source_line]),
       ...currentExpenses.map(r=>[<span id={'expense-'+r.id} className="row-actions">{!r.payment_id&&relevant&&<TriangleAlert size={15} className="finance-alert" aria-label="Pagamento pendente"><title>Pagamento pendente</title></TriangleAlert>}{r.label}
         {r.inherited_from&&<MonthStatus kind={r.payment_id?'confirmed':r.revision>1?'edited':'inherited'} title={monthLabel(r.inherited_from)}/>}</span>,r.obligation_id?(routine.obligations.find(o=>o.id===r.obligation_id)?.annual_month?'Anual':'Mensal'):'Avulsa',
         writable&&!r.payment_id?<InlineNumber value={Number(r.amount)} onSave={value=>saveEdit(async()=>{
@@ -418,7 +429,7 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
       <Panel title="Saldo e controle financeiro" sub="Os saldos informados pelos CSVs precisam de conciliação."
         action={isAdmin(member)&&!data.cash.length&&<button className="secondary" onClick={()=>open(data.accounts.length?{kind:'cash',operation:'opening'}:{kind:'account'})}>
           {data.accounts.length?'Registrar saldo inicial':'Cadastrar conta financeira'}</button>}>
-        <Table headers={['Indicador','Valor']} rows={[['Contas confirmadas como pagas',amount(report.paid)],
+        <Table headers={['Indicador','Valor']} rows={[...taxSummary.map(([label,value])=>[label,amount(value)]),['Contas confirmadas como pagas',amount(report.paid)],
           ['Contas pendentes cadastradas',amount(report.pending)],['Contribuições confirmadas',amount(report.deposit)],
           ['Líquido informado ou calculado',amount(report.net)],...importedSavings.map(r=>[r.label+' · '+String(r.details.heading??''),amount(moneyNumber(r.amount))])]}/>
       </Panel>
@@ -429,6 +440,9 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
       onTitle={item=>open({kind:'entry',item})} onEdit={expense=>setOverlay({kind:'expense',expense})}
       onAdd={()=>known?open({kind:'title',direction:'out'}):setOverlay({kind:'expense'})}
       refresh={()=>saveEdit(async()=>{})}/>
+      <Panel title="Impostos da competência" sub={monthLabel(month)}>
+        <Table headers={['Registro','Valor']} rows={taxSummary.map(([label,value])=>[label,amount(value)])}/>
+      </Panel>
       {personTotals}
       {history.some(r=>r.kind==='annual')&&<details className="source-details"><summary>Referências originais da planilha Geral</summary>
         <HistoricalGrid title="Origem dos valores" rows={history.filter(r=>r.kind==='annual')} ctx={historyCtx}
@@ -503,7 +517,7 @@ export function Accounting({config,month,setMonth,section,data,history,member,hi
         <textarea name="notes" defaultValue={overlay.kind==='expense'?overlay.expense?.notes:undefined}
           required={!!(('undo' in overlay&&overlay.undo)||overlay.kind==='contribution'&&overlay.confirmed)}/></label>}
       {error&&<p className="error" role="alert">{error}</p>}
-      <footer><button className="primary" disabled={busy||overlay.kind==='payment'&&!overlay.undo&&!data.accounts.some(a=>a.active)}>{busy?'Salvando…':'Confirmar'}</button></footer>
+      <footer><button className={'primary'+(overlay.kind==='payment'&&!overlay.undo?' confirm':'')} aria-busy={busy} disabled={busy||overlay.kind==='payment'&&!overlay.undo&&!data.accounts.some(a=>a.active)}>{busy?'Salvando…':'Confirmar'}</button></footer>
     </form></Modal>}
     {celebration!==undefined&&!overlay&&<Modal title="Meta concluída!" onClose={()=>setCelebration(undefined)}>
       <div className="padded withdrawal-celebration"><Check size={40}/><strong>{brl(celebration)}</strong>

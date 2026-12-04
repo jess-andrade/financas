@@ -1,34 +1,35 @@
 import {useState,type FormEvent} from 'react';
-import {Camera,LogOut,Lock,RotateCcw} from 'lucide-react';
+import {Camera,Check,LogOut,Lock,RotateCcw} from 'lucide-react';
 import {db,isAdmin,roleName,result,supabase,type Member} from './data';
 import {Panel,Table} from './ui';
 import type {Open} from './desk';
 import type {Invite,Preferences,Space} from './workspace-data';
 import {useQuery} from '@tanstack/react-query';
 import {ColorPicker} from './visual-fields';
-import {accentProperties,accentTone,defaultAccent} from './accent';
+import {accentProperties,accentTone,defaultAccent,identityPalette} from './accent';
 
 export {defaultAccent} from './accent';
 export function applyAccent(value:string,theme:string){
-  const {identity,foreground,ink}=accentTone(value,theme==='light'?'light':'dark');
+  const {identity,foreground,ink,hover}=accentTone(value,theme==='light'?'light':'dark');
   const css=document.documentElement.style;
-  [identity,foreground,ink].forEach((rgb,index)=>css.setProperty(accentProperties[index],`rgb(${rgb.join(' ')})`));
+  [identity,foreground,ink,hover].forEach((rgb,index)=>css.setProperty(accentProperties[index],`rgb(${rgb.join(' ')})`));
 }
 export function Appearance({theme,accent,sidebar,onChange}:{theme:Preferences['theme'];accent:string;sidebar:Preferences['sidebar_style'];
   onChange:(value:Partial<Pick<Preferences,'theme'|'accent'|'sidebar_style'>>)=>void}){
   return <Panel title="Personalização" sub="Suas preferências acompanham a conta."><div className="padded appearance-options"><div className="profile-settings">
     <label className="field"><span>Tema</span><select value={theme} onChange={e=>onChange({theme:e.target.value as Preferences['theme']})}><option value="dark">Escuro</option><option value="light">Claro</option><option value="system">Do sistema</option></select></label>
     <label className="field"><span>Barra lateral</span><select value={sidebar} onChange={e=>onChange({sidebar_style:e.target.value as Preferences['sidebar_style']})}><option value="neutral">Neutra</option><option value="tinted">Personalizada</option></select></label>
-    <fieldset className="identity-palette"><legend>Cor de destaque</legend>{[
-      ['Petróleo','#366875'],['Navy','#384e73'],['Dourado',defaultAccent],['Jade','#50866f'],['Ametista','#81729b'],['Grafite','#666e7a']
-    ].map(([label,color])=><button type="button" key={color} title={label} aria-pressed={accent.toLowerCase()===color} onClick={()=>onChange({accent:color})}>
-      <i style={{background:color}}/>{label}</button>)}</fieldset>
+    <fieldset className="identity-palette"><legend>Cor de destaque</legend>{identityPalette.map(([label,color])=>
+      <button type="button" key={color} title={color.toUpperCase()} aria-pressed={accent.toLowerCase()===color} onClick={()=>onChange({accent:color})}>
+        <i style={{background:color}}/>{label}{accent.toLowerCase()===color&&<Check aria-hidden="true" size={14}/>}</button>)}</fieldset>
     <ColorPicker label="Cor personalizada" value={accent} onApply={accent=>onChange({accent})}/>
     <div className="row-actions">
       <button type="button" className="subtle" onClick={()=>onChange({theme:'dark',accent:defaultAccent,sidebar_style:'neutral'})}><RotateCcw size={15}/> Restaurar padrão</button>
     </div>
-  </div><div><div className="appearance-preview" aria-label="Prévia da aparência"><div><i/><i/><i/></div>
-    <div><strong>Prévia</strong><small>Item selecionado</small><span className="primary">Ação principal</span></div></div></div></div></Panel>;
+  </div><figure className="appearance-sample"><figcaption>Prévia da aparência</figcaption>
+    <div className="appearance-preview"><div aria-hidden="true"><img src="/finance.svg" alt="" width="26" height="26"/><i/><i/><i/></div>
+    <div><strong>Finance</strong><small>Item selecionado</small><span className="preview-action">Ação principal</span></div></div>
+    <p>{identityPalette.find(([,color])=>color===accent.toLowerCase())?.[0]??'Cor personalizada'} · {accent.toUpperCase()}</p></figure></div></Panel>;
 }
 export function Profile({prefs,spaces,email,avatar,save,open,logout,appearance,financial}:{prefs?:Preferences|null;spaces:Space[];email?:string;
   avatar?:string;save:(p:Partial<Omit<Preferences,'user_id'>>)=>Promise<void>;open:Open;logout:()=>void;appearance:React.ReactNode;financial?:React.ReactNode}){

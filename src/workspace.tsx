@@ -281,7 +281,8 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
         <button onClick={signOut}><LogOut size={15}/> Sair</button>
       </div></details>
     </aside>;
-  return <div className={'desk-shell workspace-next'+(collapsed&&!mobileMenu?' compact-nav':'')} data-sidebar={sidebarStyle}>
+  const chatPage=section==='finance-ai'&&space?.kind==='personal';
+  return <div className={'desk-shell workspace-next'+(collapsed&&!mobileMenu?' compact-nav':'')} data-sidebar={sidebarStyle} data-chat-page={chatPage||undefined}>
     {mobileMenu?<dialog ref={mobileDialog} className="mobile-nav-drawer" aria-label="Navegação do Finance"
       onCancel={e=>{e.preventDefault();setMobileMenu(false);}} onClick={e=>{if(e.target===e.currentTarget)setMobileMenu(false);}}>{sidebar}</dialog>:sidebar}
     <div className="desk-main">
@@ -294,9 +295,9 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
           onClick={()=>{setSearch('');setSearchOpen(true);}}><Search size={16}/><span>Buscar páginas</span><kbd>Ctrl K</kbd></button>{themeButton('top-theme')}</div>
       </header>
       <main className="desk-content">
-        <div className="desk-heading"><div><h1>{title}</h1><p>{captions[section]}</p></div>
+        {!chatPage&&<div className="desk-heading"><div><h1>{title}</h1><p>{captions[section]}</p></div>
           {writable&&!routine.data&&(shared||!['resumo','historico-financeiro','movimentacoes','calendario','caixinhas'].includes(section))&&!['perfil','aparencia','configuracoes','membros','planilhas','horas','finance-ai'].includes(section)&&<button className="primary" disabled={!data.data} onClick={()=>open({kind:'quick'})}><Plus size={17}/> Novo lançamento</button>}
-        </div>
+        </div>}
         {prefError&&<p className="error" role="alert">{prefError}</p>}
         {!routine.data&&['resumo','contabilidade','caixinhas','movimentacoes'].includes(section)&&<div className="desk-period-bar">
           <span className="desk-range">{fmtDate(range.start)} a {fmtDate(range.end)}</span><PeriodControl {...{range,setRange}}/></div>}
@@ -390,8 +391,7 @@ export default function Workspace({members,session,theme,setTheme,logout}:{membe
       <button ref={assistantButton} className="finance-ai-fab" aria-expanded={assistantOpen} aria-controls={assistantOpen?'finance-ai-panel':undefined} aria-label={assistantOpen?'Fechar Finance AI':'Abrir Finance AI'} title="Finance AI" onClick={()=>setAssistantOpen(!assistantOpen)}><Sparkles size={20}/></button>
       {assistantOpen&&<aside id="finance-ai-panel" className="finance-ai-panel" aria-label="Chat do Finance AI"
         onKeyDown={e=>{if(e.key==='Escape'&&e.target instanceof HTMLElement&&!e.target.closest('dialog'))closeAssistant();}}>
-        <header><strong>Finance AI</strong><button className="secondary" onClick={closeAssistant}>Fechar</button></header>
-        <FinanceAIErrorBoundary key={company}><FinanceAI compact company={company} userId={uid} data={data.data} income={income} reminders={reminders.data} navigate={navigate}/></FinanceAIErrorBoundary>
+        <FinanceAIErrorBoundary key={company}><FinanceAI compact onClose={closeAssistant} company={company} userId={uid} data={data.data} income={income} reminders={reminders.data} navigate={navigate}/></FinanceAIErrorBoundary>
       </aside>}
     </>}
     {detail&&data.data&&<OperationDetail key={detail.id} row={detail} data={data.data} close={()=>setDetail(undefined)} {...{member,open,refresh}}/>}

@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {Check,Plus} from 'lucide-react';
 import {brl,db,fmtDate,monthLabel,result,today,type Data,type Title} from './data';
-import {billsForMonth,scheduleFor,type CompanyBill} from './company-bills';
+import {billsForMonth,historicalPaid,scheduleFor,type CompanyBill} from './company-bills';
 import {monthDates,totalKnown,type RoutineData,type RoutineExpense,type Obligation} from './routine-data';
 import {Modal,Panel,Table} from './ui';
 import type {History} from './workspace-data';
@@ -18,6 +18,7 @@ export function ObligationBoard({data,routine,history,month,setMonth,company,wri
   const annual=monthDates(year).flatMap(m=>billsForMonth(data,routine,history,m,m>=currentMonth));
   const monthly=annual.filter(b=>b.month===month);
   const references=history.filter(r=>r.kind==='annual');
+  const annualHistory=history.filter(r=>r.kind==='expense'&&r.competence?.slice(0,4)===year&&historicalPaid(r)&&scheduleFor(r.label,routine.obligations)?.annual_month);
   function status(b:CompanyBill){
     if(closed(b))return <span className="paid-mark"><Check size={14}/> Pago</span>;
     if(b.due&&b.due<current)return <span className="badge late">Vencido</span>;
@@ -43,10 +44,10 @@ export function ObligationBoard({data,routine,history,month,setMonth,company,wri
   function indicators(title:string,bills:CompanyBill[]){
     const priced=bills.filter(b=>b.amount!==null),next=bills.filter(b=>!closed(b)&&b.due&&b.due>=current).sort((a,b)=>a.due!.localeCompare(b.due!))[0];
     const planned=totalKnown(priced.map(b=>b.amount)),paid=totalKnown(priced.map(b=>b.paid));
-    return <Panel title={title}><div className="bill-summary">{[
+    return <div className="obligation-summary"><Panel title={title}><div className="bill-summary">{[
       ['Previsto',money(planned)],['Pago',money(paid)],['Pendente',money(totalKnown(priced.map(b=>Math.max(0,b.amount!-b.paid))))],
       ['Próximo vencimento',next?fmtDate(next.due!):'Sem data informada'],['Obrigações quitadas',bills.length?Math.round(100*bills.filter(closed).length/bills.length)+'%':'—']
-    ].map(([label,value])=><div key={label}><small>{label}</small><strong>{value}</strong></div>)}</div></Panel>;
+    ].map(([label,value])=><div key={label}><small>{label}</small><strong>{value}</strong></div>)}</div></Panel></div>;
   }
   function list(title:string,rows:CompanyBill[]){
     return <Panel title={title}><Table sticky headers={['Obrigação','Competência','Previsto','Pago','Situação','Pagamento','Pagador']}
@@ -85,6 +86,10 @@ export function ObligationBoard({data,routine,history,month,setMonth,company,wri
     {indicators(monthLabel(month),monthly)}{indicators('Ano de '+year,annual)}
     {list('Obrigações do mês',monthly.filter(b=>b.frequency!=='Anual'))}
     {list('Obrigações anuais',annual.filter(b=>b.frequency==='Anual'))}
+    {annualHistory.some(r=>!annual.some(b=>b.imported===r))&&<details className="source-details">
+      <summary>Registros anuais repetidos nas planilhas mensais</summary>
+      <Table headers={['Obrigação','Planilha da competência','Valor registrado']} rows={annualHistory.filter(r=>!annual.some(b=>b.imported===r))
+        .map(r=>[r.label,monthLabel(r.competence!),brl(Math.abs(Number(r.amount)))])}/></details>}
     {routine.obligations.some(o=>!o.active)&&<Panel title="Periodicidade a revisar"><div className="padded">{routine.obligations.filter(o=>!o.active).map(o=>
       <button key={o.id} className="subtle" onClick={()=>openDetail({key:o.id,label:o.label,month,amount:o.value===null?null:Number(o.value),paid:0,frequency:'A revisar',schedule:o})}>{o.label}</button>)}</div></Panel>}
     {detail&&<Modal title={detail.label} onClose={()=>{if(!saving)setDetail(undefined);}}><div className="dialog-form">
@@ -94,6 +99,7 @@ export function ObligationBoard({data,routine,history,month,setMonth,company,wri
       {detail.title&&<button className="secondary" onClick={()=>onTitle(detail.title!)}>Consultar lançamento</button>}
       {previous.length>0&&<details><summary>Competências anteriores</summary><Table headers={['Mês','Previsto','Pago','Situação']} rows={previous.map(b=>[monthLabel(b.month),money(b.amount),money(b.paid),status(b)])}/></details>}
       {refs.map(r=><p key={r.id}>Planilha Geral · {r.details.timing as string} · {money(r.amount==null?null:Number(r.amount))} · {String(r.details.status??'')} (ano não informado)</p>)}
+      {refs.some(r=>String(r.details.status??'').includes('11/12'))&&<small>A anotação 11/12 (PAGO) foi preservada como referência. O arquivo não identifica as parcelas ou a data de pagamento.</small>}
       {schedule?.note&&<p>{schedule.note}</p>}
       {schedule&&writable&&<form className="dialog-form" onSubmit={e=>{e.preventDefault();void configure(e.currentTarget,schedule);}}>
         <label>Periodicidade das próximas competências<select name="period" defaultValue={!schedule.active?'review':schedule.annual_month?'annual':'monthly'}>

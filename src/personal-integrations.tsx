@@ -2,6 +2,7 @@ import {useMemo,useState,type FormEvent} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {brl,db,fmtDate,result,supabase,today,type Data} from './data';
 import {Empty,Modal,Panel,Table} from './ui';
+import {BankConnectionPrompt,ConnectionStatus,type ConnectionState} from './connection-state';
 
 type ImportRow={description:string;date:string;amount:number;direction:'in'|'out';externalId?:string};
 type RawRow=Record<string,string|number>;
@@ -58,13 +59,27 @@ export function StatementImport({company,onDone}:{company:string;onDone:()=>Prom
 }
 
 type BankStatus={connections:{id:string;provider:string;institution_name:string|null;status:string;consent_expires_at:string|null;last_synced_at:string|null;last_error_code:string|null}[]};
+function connectionState(connection:BankStatus['connections'][number]):ConnectionState{
+  if(connection.status==='disconnected')return 'disconnected';
+  if(connection.status==='consent_expired'||connection.consent_expires_at&&Date.parse(connection.consent_expires_at)<=Date.now())return 'expired';
+  if(connection.last_error_code||connection.status==='login_error'||connection.status==='error')return 'error';
+  switch(connection.status){
+    case 'configured':case 'connected':case 'syncing':case 'updated':case 'stale':return connection.status;
+    default:return 'unknown';
+  }
+}
 export function BankConnections({company}:{company:string}){
-  const [busy,setBusy]=useState(''),[error,setError]=useState('');
+  const [busy,setBusy]=useState<{id:string;kind:'sync'|'disconnect'}>(),[error,setError]=useState('');
   const status=useQuery({queryKey:['bank-connections',company],queryFn:async()=>{const {data,error}=await supabase.functions.invoke<BankStatus>('banking-sync',{body:{action:'status',companyId:company}});if(error)throw error;return data;}});
-  async function action(id:string,kind:'sync'|'disconnect'){setBusy(id);setError('');try{const {error}=await supabase.functions.invoke('banking-sync',{timeout:55000,body:{action:kind,companyId:company,connectionId:id}});if(error)throw error;await status.refetch();}catch{setError('Não foi possível atualizar a conexão.');}finally{setBusy('');}}
-  return <Panel title="Contas conectadas" sub="Meu Pluggy consulta os dados já atualizados pelo provedor; o botão não força o banco a atualizar."><div className="padded">
-    {status.data?.connections.map(c=><article className="income-card" key={c.id}><strong>{c.institution_name??'Meu Pluggy'}</strong><small>{c.status} · {c.last_synced_at?'última importação '+fmtDate(c.last_synced_at):'ainda não importada'}</small><div className="row-actions"><button className="secondary" disabled={busy===c.id} onClick={()=>void action(c.id,'sync')}>Importar últimas transações</button><button className="text" disabled={busy===c.id} onClick={()=>void action(c.id,'disconnect')}>Desconectar</button></div></article>)}
-    {!status.isLoading&&!status.data?.connections.length&&<Empty title="Nenhuma conexão configurada">A configuração do Meu Pluggy é manual e individual.</Empty>}{status.isError&&<p className="error">Não foi possível consultar as conexões.</p>}{error&&<p className="error">{error}</p>}
+  async function action(id:string,kind:'sync'|'disconnect'){setBusy({id,kind});setError('');try{const {error}=await supabase.functions.invoke('banking-sync',{timeout:55000,body:{action:kind,companyId:company,connectionId:id}});if(error)throw error;await status.refetch();}catch{setError('Não foi possível atualizar a conexão.');}finally{setBusy(undefined);}}
+  return <Panel title="Contas conectadas"><div className="padded">
+    {status.data?.connections.map(c=><article className="income-card bank-account" key={c.id}><strong>{c.institution_name??'Meu Pluggy'}</strong>
+      <ConnectionStatus state={busy?.id===c.id&&busy.kind==='sync'?'syncing':connectionState(c)}/>
+      <small>{c.last_synced_at?'Última importação em '+fmtDate(c.last_synced_at.slice(0,10)):'Nenhuma importação registrada'}</small>
+      {c.status!=='disconnected'&&<div className="row-actions"><button className="secondary" disabled={!!busy} onClick={()=>void action(c.id,'sync')}>Importar últimas transações</button><button className="text" disabled={!!busy} onClick={()=>void action(c.id,'disconnect')}>Desconectar</button></div>}</article>)}
+    {status.isPending&&<p className="muted" role="status">Consultando conexões…</p>}
+    {status.isSuccess&&status.data?.connections.length===0&&<BankConnectionPrompt/>}
+    {status.isError&&<div className="bank-error"><ConnectionStatus state="error"/><p>Não foi possível consultar as conexões.</p></div>}{error&&<p className="error" role="alert">{error}</p>}
   </div></Panel>;
 }
 

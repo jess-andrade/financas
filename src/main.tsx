@@ -52,7 +52,11 @@ function App(){
   const [forgot,setForgot]=useState(Boolean(callback.error));
   const [callbackError,setCallbackError]=useState(callback.error);
   const [theme,setTheme]=useState('dark');
-  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('financas:theme',theme);},[theme]);
+  useEffect(()=>{
+    document.documentElement.dataset.theme=theme;
+    localStorage.setItem('financas:theme',theme);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content',getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
+  },[theme]);
   useEffect(()=>{
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event,current)=>{
       setSession(current);

@@ -1,8 +1,12 @@
 type RGB = readonly [number, number, number];
-export const defaultAccent = '#ebc65d';
+export const identityPalette = [
+  ['Champagne','#e5c477'], ['Ruby','#e83d62'], ['Emerald','#43b99b'],
+  ['Sapphire','#6595de'], ['Amethyst','#a78bdb'], ['Copper','#d49369'], ['Silver','#9ca3af'],
+] as const;
+export const defaultAccent:string = identityPalette[0][1];
 export const accentSurfaces = {
-  light: ['#f2f4f7', '#ffffff', '#f6f8fa', '#e9eef3'],
-  dark: ['#0e141e', '#182230', '#202d3d', '#212e3f'],
+  light: ['#f7f7f5', '#ffffff', '#fafaf9', '#eeedeb'],
+  dark: ['#09090b', '#111113', '#19191d', '#202024'],
 } as const;
 
 const black: RGB = [0, 0, 0];
@@ -25,9 +29,7 @@ export function contrastRatio(a: RGB, b: RGB) {
 }
 
 export function accentTone(value: string, theme: keyof typeof accentSurfaces) {
-  const raw = parse(/^#[a-f0-9]{6}$/i.test(value) ? value : defaultAccent);
-  const neutral = parse(theme === 'dark' ? '#9b9a92' : '#8b8271');
-  const identity = mix(raw, neutral, .34);
+  const identity = parse(/^#[a-f0-9]{6}$/i.test(value) ? value : defaultAccent);
   const surfaces = accentSurfaces[theme].map(parse);
   const backgrounds = [...surfaces, ...surfaces.map(surface => mix(surface, identity, .13))];
   const target = theme === 'dark' ? white : black;
@@ -37,7 +39,9 @@ export function accentTone(value: string, theme: keyof typeof accentSurfaces) {
     if (backgrounds.every(surface => contrastRatio(foreground, surface) >= 4.5)) break;
   }
   const ink = contrastRatio(identity, black) >= contrastRatio(identity, white) ? black : white;
-  return {identity,foreground,ink,backgrounds};
+  // Move away from the label color on hover, including custom colors near the contrast threshold.
+  const hover=mix(identity,ink===black?white:black,.12);
+  return {identity,foreground,ink,hover,backgrounds};
 }
 
-export const accentProperties = ['--user-accent','--accent','--accent-ink'] as const;
+export const accentProperties = ['--user-accent','--accent','--accent-ink','--accent-hover'] as const;

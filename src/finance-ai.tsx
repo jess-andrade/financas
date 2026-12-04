@@ -1,13 +1,14 @@
-import {Component,useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react';
+import {Component,lazy,Suspense,useEffect,useLayoutEffect,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import {FunctionsHttpError} from '@supabase/supabase-js';
-import {Sparkles,Copy,Calculator,Ellipsis,LoaderCircle,MessageSquarePlus,PanelLeftClose,PanelLeftOpen,Settings2,Send,TriangleAlert} from 'lucide-react';
+import {ArrowDown,ArrowUp,ArrowUpRight,ChartNoAxesColumnIncreasing,Check,Copy,Calculator,Ellipsis,Info,LoaderCircle,Maximize2,PanelLeftClose,PanelLeftOpen,PencilLine,Search,Settings2,ShoppingBag,Sparkle,Target,Trash2,TriangleAlert,Wallet,X} from 'lucide-react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {brl,db,result,supabase,today,type Data} from './data';
 import {financialRadar,simulateGoal,simulatePurchase,type PurchaseInput} from './finance-ai-model';
-import {Empty,Modal,Panel} from './ui';
+import {Modal,Panel} from './ui';
 import {actualReceipts,bankBalance,expenseRecords,monthEnd,monthsIn,noIncome,parseMoney,pastMonths,sourceForecast,type IncomeData} from './income-model';
 import {datePlus,reminderOccurs} from './calendar-model';
 import type {Reminder} from './workspace-data';
+import './finance-chat.css';
 
 type Conversation={id:string;title:string;updated_at:string};
 type Structured={provider?:string;model?:string;metrics?:{label:string;value:string;status?:string}[];table?:{headers:string[];rows:string[][]};links?:{label:string;route:string}[]};
@@ -29,53 +30,53 @@ function functionError(error:unknown,fallback:string){
   }
 }
 
-function InlineMarkdown({text}:{text:string}){
-  return <>{text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).filter(Boolean).map((part,index)=>part.startsWith('`')?<code key={index}>{part.slice(1,-1)}</code>:
-    part.startsWith('**')?<strong key={index}>{part.slice(2,-2)}</strong>:part)}</>;
-}
-function tableCells(line:string){
-  return line.trim().replace(/^\||(?<!\\)\|$/g,'').split(/(?<!\\)\|/).map(cell=>cell.trim().replaceAll('\\|','|'));
+const AnswerMarkdown=lazy(()=>import('./finance-ai-markdown'));
+const suggestions=[
+  {title:'Simular uma compra',icon:ShoppingBag,prompt:'Quero simular uma compra de '},
+  {title:'Calcular financiamento',icon:Calculator,prompt:'Quero calcular as parcelas de um financiamento de '},
+  {title:'Planejar uma meta',icon:Target,prompt:'Quero planejar uma meta de '},
+  {title:'Analisar meu orçamento',icon:Wallet,prompt:'Pode analisar meu orçamento deste mês?'},
+];
+
+function AssistantMark() {
+  return <span className="chat-mark" aria-hidden="true"><ChartNoAxesColumnIncreasing/><Sparkle/></span>;
 }
 
-function MarkdownText({text}:{text:string}){
-  const lines=text.split(/\r?\n/),content:ReactNode[]=[];
-  for(let i=0;i<lines.length;i++){
-    const line=lines[i].trim(),key=i;
-    if(!line)continue;
-    if(line.startsWith('```')){
-      const code:string[]=[];
-      while(++i<lines.length&&!lines[i].trim().startsWith('```'))code.push(lines[i]);
-      content.push(<pre key={key}><code>{code.join('\n')}</code></pre>);
-      continue;
+function MessageComposer({value,onChange,send,limit,busy,disabled,inputRef}:{
+  value:string;onChange:(value:string)=>void;send:(e:FormEvent)=>void;limit:number;busy:boolean;disabled:boolean;
+  inputRef:React.RefObject<HTMLTextAreaElement|null>;
+}) {
+  useLayoutEffect(()=>{
+    const input=inputRef.current;
+    if(input&&!CSS.supports('field-sizing','content')){
+      input.style.height='auto';input.style.height=input.scrollHeight+'px';
     }
-    if(line.includes('|')&&lines[i+1]?.includes('|')){
-      const headers=tableCells(line),separators=tableCells(lines[i+1]);
-      if(headers.length===separators.length&&separators.every(cell=>/^:?-{3,}:?$/.test(cell))){
-        const rows:string[][]=[];
-        i++;
-        while(lines[i+1]?.includes('|'))rows.push(tableCells(lines[++i]));
-        content.push(<div className="table-wrap" key={key}><table><thead><tr>{headers.map((h,j)=><th scope="col" key={j}><InlineMarkdown text={h}/></th>)}</tr></thead>
-          <tbody>{rows.map((r,j)=><tr key={j}>{headers.map((_,k)=><td key={k}><InlineMarkdown text={r[k]??''}/></td>)}</tr>)}</tbody></table></div>);
-        continue;
-      }
-    }
-    const heading=line.match(/^#{1,6}\s+(.+)/),numbered=line.match(/^(\d+)[.)]\s+(.+)/);
-    if(heading){content.push(<h3 key={key}><InlineMarkdown text={heading[1]}/></h3>);continue;}
-    const listPattern=numbered?/^\d+[.)]\s+(.+)/:/^[-*+]\s+(.+)/;
-    if(listPattern.test(line)){
-      const items:ReactNode[]=[];
-      let cursor=i;
-      while(cursor<lines.length&&listPattern.test(lines[cursor].trim())){
-        items.push(<li key={cursor}><InlineMarkdown text={lines[cursor].trim().replace(listPattern,'$1')}/></li>);
-        cursor++;
-      }
-      i=cursor-1;
-      content.push(numbered?<ol key={key} start={Number(numbered[1])}>{items}</ol>:<ul key={key}>{items}</ul>);
-      continue;
-    }
-    content.push(<p key={key}><InlineMarkdown text={line}/></p>);
-  }
-  return <div className="ai-markdown">{content}</div>;
+  },[value,inputRef]);
+  return <form className="chat-composer" onSubmit={send} aria-busy={busy}>
+    <textarea ref={inputRef} aria-label="Pergunta para o Finance AI" rows={1} maxLength={limit} value={value}
+      readOnly={busy} onChange={e=>onChange(e.target.value)} placeholder="Pergunte ao Finance AI…"
+      onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){
+        e.preventDefault();e.currentTarget.form?.requestSubmit();
+      }}}/>
+    <button className="chat-send" type="submit" aria-label="Enviar mensagem" title="Enviar mensagem"
+      disabled={disabled||busy||!value.trim()}>{busy?<LoaderCircle className="spin" size={18}/>:<ArrowUp size={19}/>}</button>
+  </form>;
+}
+
+const metricTones:Record<string,string>={
+  'Receitas realizadas':'income','Economia líquida':'savings','Total guardado':'savings',
+  'Despesas pendentes':'expense','Total atrasado':'expense','Dados ausentes':'warning',
+};
+
+function FinancialFigures({payload}:{payload:Structured}) {
+  const {metrics,table}=payload;
+  return <>{!!metrics?.length&&<dl className="chat-figures">{metrics.map((metric,index)=>
+    <div key={index}><dt>{metric.label}</dt><dd data-tone={metricTones[metric.label]}>{metric.value}</dd>
+      {metric.status&&<small>{metric.status}</small>}</div>)}</dl>}
+    {!!table?.headers.length&&<div className="chat-table"><table><thead><tr>
+      {table.headers.map((header,index)=><th key={index} scope="col">{header}</th>)}</tr></thead>
+      <tbody>{table.rows.map((row,index)=><tr key={index}>{row.map((value,col)=><td key={col}>{value}</td>)}</tr>)}</tbody>
+    </table></div>}</>;
 }
 
 export class FinanceAIErrorBoundary extends Component<{children:ReactNode},{failed:boolean}>{
@@ -198,11 +199,12 @@ function GoalSimulator({data}:{data:Data}){
     <label>Valor mensal a guardar<input inputMode="decimal" value={monthly} onChange={e=>setMonthly(e.target.value)}/></label>
     <label>Prazo desejado (meses)<input inputMode="numeric" value={months} onChange={e=>setMonths(e.target.value)}/></label>
   </div>{goal&&<div className="ai-sim-result"><span>Falta <strong>{brl(goal.missing)}</strong></span><span>Aporte mensal <strong>{brl(goal.monthly)}</strong></span>
+    {saved!==null&&goalTarget!==null&&<span>Progresso <progress className="reserve-progress" value={Math.min(saved,goalTarget)} max={goalTarget} aria-label="Progresso da meta"/></span>}
     <span>Prazo <strong>{goal.months===0?'Meta alcançada':Number.isFinite(goal.months)?goal.months+' meses':'Informe o aporte ou prazo'}</strong></span></div>}</details>;
 }
 
-export default function FinanceAI({company,userId,data,navigate,compact=false,initialPurchase=false,initialGoal=false,income=noIncome,reminders=[]}:{company:string;userId:string;data?:Data;
-  income?:IncomeData;reminders?:Reminder[];navigate:(route:string)=>void;compact?:boolean;initialPurchase?:boolean;initialGoal?:boolean}){
+export default function FinanceAI({company,userId,data,navigate,compact=false,onClose,initialPurchase=false,initialGoal=false,income=noIncome,reminders=[]}:{company:string;userId:string;data?:Data;
+  income?:IncomeData;reminders?:Reminder[];navigate:(route:string)=>void;compact?:boolean;onClose?:()=>void;initialPurchase?:boolean;initialGoal?:boolean}){
   const qc=useQueryClient();
   const selectionKey='financas:ai:conversation:'+userId+':'+company;
   const [selected,setSelected]=useState(()=>{
@@ -215,7 +217,28 @@ export default function FinanceAI({company,userId,data,navigate,compact=false,in
       else sessionStorage.removeItem(selectionKey);
     }catch{/* The current tab can still use the chat with browser storage disabled. */}
   }
-  const [history,setHistory]=useState(!compact&&window.matchMedia('(min-width:801px)').matches),[search,setSearch]=useState('');
+  const [drawer,setDrawer]=useState(()=>compact||window.matchMedia('(max-width:1000px)').matches);
+  const [history,setHistory]=useState(!drawer),[search,setSearch]=useState('');
+  const toggleRef=useRef<HTMLButtonElement>(null),dismissRef=useRef<HTMLButtonElement>(null);
+  const inputRef=useRef<HTMLTextAreaElement>(null),thread=useRef<HTMLDivElement>(null);
+  const stickToEnd=useRef(true),[showLatest,setShowLatest]=useState(false);
+  useEffect(()=>{
+    const media=window.matchMedia('(max-width:1000px)');
+    function adapt(){const narrow=compact||media.matches;setDrawer(narrow);setHistory(!narrow);}
+    media.addEventListener('change',adapt);
+    return ()=>media.removeEventListener('change',adapt);
+  },[compact]);
+  useEffect(()=>{
+    if(drawer&&history)dismissRef.current?.focus();
+  },[drawer,history]);
+  useEffect(()=>{
+    const viewport=window.visualViewport;
+    if(!viewport)return;
+    const root=document.documentElement;
+    function resize(){root.style.setProperty('--chat-viewport',viewport!.height+'px');}
+    resize();viewport.addEventListener('resize',resize);
+    return ()=>{root.style.removeProperty('--chat-viewport');viewport.removeEventListener('resize',resize);};
+  },[]);
   const [renaming,setRenaming]=useState<Conversation>();
   const [tool,setTool]=useState<'purchase'|'goal'|undefined>(initialPurchase?'purchase':initialGoal?'goal':undefined);
   const [toolMessage,setToolMessage]=useState<string>();
@@ -235,10 +258,20 @@ export default function FinanceAI({company,userId,data,navigate,compact=false,in
     if(!data?.provider?.active||!data.consent||!data.limits)throw new Error('Status da integração inválido.');
     return data;
   },staleTime:60000,retry:1});
+  useLayoutEffect(()=>{
+    const list=messageList.current,body=thread.current;
+    if(!list||!body)return;
+    function follow(){if(stickToEnd.current&&list)list.scrollTop=list.scrollHeight;}
+    follow();
+    const observer=new ResizeObserver(follow);
+    observer.observe(body);observer.observe(list);
+    return ()=>observer.disconnect();
+  },[selected,pendingMessage,messages.data]);
   useEffect(()=>{
-    const list=messageList.current;
-    if(list)list.scrollTop=list.scrollHeight;
-  },[messages.data,pendingMessage]);
+    if(!copied)return;
+    const timer=window.setTimeout(()=>setCopied(''),1800);
+    return ()=>window.clearTimeout(timer);
+  },[copied]);
   const loading=messages.isLoading;
   const provider=integration.data?.provider.active;
   const ready=integration.isSuccess&&Boolean(provider);
@@ -252,7 +285,7 @@ export default function FinanceAI({company,userId,data,navigate,compact=false,in
     if(provider!=='native'&&!external&&(!consent?.updated_at||consent.external_processing_enabled)){setFirstUse(true);return;}
     await deliver(external?provider:'native');
   }
-  async function deliver(expectedProvider:string){const message=text.trim();if(!message||busy)return;setBusy(true);setPendingMessage(message);setFailedMessage('');setError('');setText('');
+  async function deliver(expectedProvider:string){const message=text.trim();if(!message||busy)return;stickToEnd.current=true;setShowLatest(false);setBusy(true);setPendingMessage(message);setFailedMessage('');setError('');setText('');
     try{const {data:reply,error:invokeError}=await supabase.functions.invoke('financial-assistant',{timeout:55000,body:{action:'chat',companyId:company,conversationId:selected||undefined,message,expectedProvider}});
       if(invokeError)throw invokeError;
       if(typeof reply?.conversationId!=='string')throw new Error('Resposta inválida.');
@@ -305,72 +338,113 @@ export default function FinanceAI({company,userId,data,navigate,compact=false,in
   }
   const periods=new Map<string,Conversation[]>();
   const localDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Bahia'});
-  const day=today(),yesterday=datePlus(day,-1),week=datePlus(day,-6);
+  const day=today(),yesterday=datePlus(day,-1),week=datePlus(day,-6),monthAgo=datePlus(day,-29);
   const shown=conversations.data?.filter(c=>c.title.toLocaleLowerCase('pt-BR').includes(search.trim().toLocaleLowerCase('pt-BR')));
   for(const conversation of shown??[]){
     const date=localDate.format(new Date(conversation.updated_at));
-    const period=date===day?'Hoje':date===yesterday?'Ontem':date>=week?'Últimos 7 dias':'Anteriores';
+    const period=date===day?'Hoje':date===yesterday?'Ontem':date>=week?'Últimos 7 dias':date>=monthAgo?'Últimos 30 dias':'Conversas anteriores';
     if(!periods.has(period))periods.set(period,[]);
     periods.get(period)!.push(conversation);
   }
-  function switchConversation(id:string){selectConversation(id);setFailedMessage('');setError('');setCopied('');setTool(undefined);setToolMessage(undefined);if(compact||window.matchMedia('(max-width:800px)').matches)setHistory(false);}
-  return <div className={'finance-ai ai-refined'+(compact?' compact':'')+(history?' has-history':'')}>
-    {history&&<aside className="ai-history" aria-label="Histórico de conversas">
-      <button className="secondary" disabled={busy} onClick={()=>switchConversation('')}><MessageSquarePlus size={16}/> Nova conversa</button>
-      <input aria-label="Buscar conversas" placeholder="Buscar conversas" value={search} onChange={e=>setSearch(e.target.value)}/>
-      {conversations.isLoading&&<small role="status">Carregando histórico…</small>}
-      <div className="ai-history-list">{Array.from(periods,([period,items])=><section key={period} aria-label={period}><h3>{period}</h3>
-      {items.map(c=><div className="ai-history-item" key={c.id} aria-current={c.id===selected?'true':undefined}>
-        <button className="text" title={c.title} disabled={busy} onClick={()=>switchConversation(c.id)}>{c.title}</button>
-        <details><summary className="icon" aria-label={'Ações de '+c.title}><Ellipsis size={16}/></summary>
-          <div className="ai-history-actions"><button className="text" disabled={busy} onClick={e=>{e.currentTarget.closest('details')!.open=false;setError('');setRenaming(c);}}>Renomear</button>
-            <button className="text danger" disabled={busy} onClick={()=>void remove(c.id)}>Excluir</button></div>
-        </details></div>)}</section>)}</div>
-      {shown?.length===0&&<small>{search?'Nenhuma conversa encontrada.':'Nenhuma conversa.'}</small>}
-    </aside>}
-    <section className={'ai-chat'+(!hasConversation?' ai-chat-home':'')}>
-      <header className="ai-chat-bar"><button className="icon" type="button" aria-expanded={history}
-        aria-label={history?'Recolher histórico':'Mostrar histórico'} onClick={()=>setHistory(!history)}>{history?<PanelLeftClose size={17}/>:<PanelLeftOpen size={17}/>}</button>
-        <span>{conversations.data?.find(c=>c.id===selected)?.title}</span><button className="icon ai-settings-button" disabled={busy} aria-label="Preferências da IA" title="Preferências da IA" onClick={()=>{setSettings(true);setPreferenceSaved(false);setError('');}}><Settings2 size={17}/></button></header>
-      {conversations.isError&&<div className="ai-feedback" role="alert"><p>Não foi possível carregar o histórico.</p>
-        <button className="secondary" onClick={()=>void conversations.refetch()}>Tentar novamente</button></div>}
-      {loading?<p className="ai-feedback" role="status">Carregando conversas…</p>:
-      messages.isError?<div className="ai-feedback" role="alert"><p>Não foi possível carregar esta conversa.</p>
-        <button className="secondary" onClick={()=>void messages.refetch()}>Tentar novamente</button></div>:
-      !hasConversation?<div className="ai-welcome"><Sparkles size={24}/><h2>Como posso ajudar com suas finanças?</h2></div>:
-        <div className="ai-messages" ref={messageList}>{messages.data?.map(m=><article key={m.id} className={m.role}>
-          <small title={m.payload?.model}>{m.role==='user'?'Você':m.payload?.provider==='groq'?'Finance AI · Groq':m.payload?.provider==='native'?'Finance AI · Modo local':'Finance AI'}</small><MarkdownText text={m.content}/>{m.payload?.metrics&&<div className="ai-metrics">{m.payload.metrics.map(x=><span key={x.label}><small>{x.label}</small><strong>{x.value}</strong></span>)}</div>}
-          {m.payload?.table&&<div className="table-wrap"><table><thead><tr>{m.payload.table.headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{m.payload.table.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody></table></div>}
-          {m.role==='assistant'&&<div className="ai-response-actions">
-            {m.payload?.links?.map(l=><button key={l.route} className="text" onClick={()=>{
-              if(data&&(l.route==='finance-ai/compra'||l.route==='finance-ai/meta')){
-                setTool(undefined);setToolMessage(toolMessage===m.id?undefined:m.id);
-              }
-              else navigate(l.route);
-            }}>{l.label}</button>)}
-            <button className="subtle" onClick={()=>void copy(m)}><Copy size={14}/>{copied===m.id?'Resposta copiada':'Copiar resposta'}</button>
-          </div>}{data&&toolMessage===m.id&&(m.payload?.links?.some(l=>l.route==='finance-ai/meta')?<GoalSimulator data={data}/>:
-            <PurchaseSimulator {...{data,income,reminders}} expanded
-              hint={messages.data?.filter(item=>item.role==='user'&&item.created_at<=m.created_at).at(-1)?.content}/>)}</article>)}
-          {pendingMessage&&<article className="user"><small>Você</small><p>{pendingMessage}</p></article>}
-          {!pendingMessage&&messages.data?.length===0&&<Empty title="Comece uma conversa">Escreva sua pergunta.</Empty>}</div>}
-      {tool&&data&&<div className="ai-active-tool"><button className="text" onClick={()=>setTool(undefined)}>Fechar simulador</button>
-        {tool==='purchase'?<PurchaseSimulator {...{data,income,reminders}} expanded/>:<GoalSimulator data={data}/>}</div>}
-      {error&&!renaming&&!settings&&!firstUse&&<div className="error ai-feedback" role="alert">{error}
-        {failedMessage&&text.trim()===failedMessage&&<button className="secondary" disabled={!ready||busy} onClick={()=>void send()}>Tentar novamente</button>}</div>}
-      <div className="ai-input-area">
-        <form className="ai-composer" onSubmit={send} aria-busy={busy}>
-          <textarea aria-label="Pergunta para o Finance AI" maxLength={integration.data?.limits.message_chars??12000} rows={1} value={text} disabled={busy}
-            onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}}
-            placeholder="Pergunte sobre seu financeiro…"/>
-          <button className="primary" aria-label={busy?'Enviando mensagem':'Enviar mensagem'} disabled={loading||busy||!ready||!text.trim()}>{busy?<LoaderCircle className="spin" size={17}/>:<Send size={17}/>}</button>
-        </form>
-        {!hasConversation&&<div className="ai-suggestions">{['Simular uma compra','Simular financiamento','Planejar uma meta','Quanto posso gastar?','Analisar meu orçamento'].map((label,i)=><button
-          className="secondary" key={label} disabled={busy} onClick={()=>{if(data&&i<3)setTool(i===2?'goal':'purchase');else setText(label);}}>{label}</button>)}</div>}
-        <div className="ai-privacy-note" role="status">{busy?<><LoaderCircle className="spin" size={13}/> Preparando resposta…</>:
-          integration.isError?<>Status da integração indisponível <button className="text" onClick={()=>void integration.refetch()}>Verificar novamente</button></>:
-          integration.isPending?'Consultando a preferência da IA…':external?providerName+' · '+integration.data?.provider.model:'Modo local · Finance'}</div>
+  function closeHistory(){setHistory(false);requestAnimationFrame(()=>toggleRef.current?.focus());}
+  function switchConversation(id:string){
+    stickToEnd.current=true;setShowLatest(false);selectConversation(id);
+    setFailedMessage('');setError('');setCopied('');setTool(undefined);setToolMessage(undefined);
+    if(drawer)closeHistory();
+  }
+  function openSettings(){
+    if(drawer)setHistory(false);
+    setSettings(true);setPreferenceSaved(false);setError('');
+  }
+  const currentTitle=conversations.data?.find(c=>c.id===selected)?.title;
+  const home=!hasConversation&&!tool;
+  const composer=<MessageComposer value={text} onChange={setText} send={send} busy={busy}
+    disabled={loading||!ready} limit={integration.data?.limits.message_chars??12000} inputRef={inputRef}/>;
+  const feedback=error&&!renaming&&!settings&&!firstUse&&<div className="chat-error" role="alert"><TriangleAlert size={15}/>{error}
+    {failedMessage&&text.trim()===failedMessage&&<button className="secondary" disabled={!ready||busy} onClick={()=>void send()}>Tentar novamente</button>}</div>;
+  const mode=!ready?'':external?providerName:'Modo local';
+  return <div className="finance-chat" data-history={history} data-drawer={drawer} data-compact={compact}
+    onKeyDown={e=>{if(e.key==='Escape'&&drawer&&history){e.stopPropagation();closeHistory();}}}>
+    {drawer&&history&&<button className="chat-scrim" tabIndex={-1} aria-label="Fechar histórico" onClick={closeHistory}/>}
+    <aside className="chat-history" aria-label="Histórico de conversas" inert={!history}>
+      <div className="chat-history-inner">
+        <header><h2>Conversas</h2><button className="icon" ref={dismissRef} aria-label="Recolher histórico" title="Recolher histórico" onClick={closeHistory}><PanelLeftClose size={17}/></button></header>
+        <button className="chat-new" disabled={busy} onClick={()=>{switchConversation('');requestAnimationFrame(()=>inputRef.current?.focus());}}><PencilLine size={16}/>Nova conversa</button>
+        <label className="chat-search"><Search size={15}/><input type="search" aria-label="Buscar conversas" placeholder="Buscar conversas" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+        <div className="chat-history-list">
+          {conversations.isLoading&&<p role="status">Carregando histórico…</p>}
+          {shown?.length===0&&<p>{search?'Nenhuma conversa encontrada.':'Suas conversas aparecem aqui.'}</p>}
+          {Array.from(periods,([period,items])=><section key={period} aria-label={period}><h3>{period}</h3>
+            {items.map(c=><div className="chat-history-item" key={c.id} aria-current={c.id===selected?'true':undefined}>
+              <button className="chat-history-title" title={c.title} disabled={busy} onClick={()=>switchConversation(c.id)}>{c.title}</button>
+              <details name={'chat-history-actions-'+(compact?'float':'page')}><summary className="icon" title="Ações da conversa" aria-label={'Ações de '+c.title}><Ellipsis size={16}/></summary>
+                <div className="chat-history-actions"><button disabled={busy} onClick={e=>{e.currentTarget.closest('details')!.open=false;setError('');setRenaming(c);}}><PencilLine size={14}/>Renomear</button>
+                  <button disabled={busy} onClick={e=>{e.currentTarget.closest('details')!.open=false;void remove(c.id);}}><Trash2 size={14}/>Excluir</button></div>
+              </details></div>)}</section>)}
+        </div>
+        <button className="chat-pref" disabled={busy} onClick={openSettings}><Settings2 size={15}/>Preferências da IA</button>
       </div>
+    </aside>
+    <section className="chat-main" aria-label="Finance AI" inert={drawer&&history}>
+      <header className="chat-bar">
+        <button ref={toggleRef} className="icon chat-history-toggle" aria-label={history?'Recolher conversas':'Mostrar histórico'} aria-expanded={history}
+          title={history?'Recolher conversas':'Mostrar histórico'} onClick={()=>setHistory(!history)}><PanelLeftOpen size={17}/></button>
+        <span className="chat-title" title={currentTitle}>{currentTitle||(compact?'Finance AI':tool?'Simulador':selected?'Conversa':'Nova conversa')}</span>
+        <button className="chat-mode" disabled={busy} onClick={openSettings} aria-label="Preferências da IA" title={external?providerName+' · '+integration.data?.provider.model:'Preferências da IA'}>
+          <span className="chat-status-dot" data-ready={ready}/>{mode||(integration.isError?'Status indisponível':'Conectando…')}<Settings2 size={14}/></button>
+        {compact&&<><button className="icon" aria-label="Abrir página do Finance AI" title="Expandir" onClick={()=>navigate('finance-ai')}><Maximize2 size={15}/></button>
+          <button className="icon" aria-label="Fechar Finance AI" title="Fechar" onClick={onClose}><X size={17}/></button></>}
+      </header>
+      {conversations.isError&&<div className="chat-error" role="alert">Não foi possível carregar o histórico.
+        <button className="secondary" onClick={()=>void conversations.refetch()}>Tentar novamente</button></div>}
+      {home?<div className="chat-home"><div className="chat-home-inner">
+        <div className="chat-greeting"><AssistantMark/><h1>O que vamos planejar hoje?</h1>
+          <p>Seu assistente para decisões financeiras mais inteligentes.</p></div>
+        {feedback}{composer}
+        <div className="chat-suggestions">{suggestions.map(({title,icon:Icon,prompt})=><button key={title}
+          onClick={()=>{setText(prompt);inputRef.current?.focus();}}><Icon size={15}/>{title}</button>)}</div>
+      </div></div>:<>
+        <div className="chat-scroll" ref={messageList} onScroll={e=>{
+          const list=e.currentTarget;
+          stickToEnd.current=list.scrollHeight-list.scrollTop-list.clientHeight<64;
+          setShowLatest(!stickToEnd.current);
+        }}>
+          <div className="chat-thread" key={selected} ref={thread}>
+            {loading&&<p className="chat-loading" role="status"><LoaderCircle size={16} className="spin"/>Carregando conversa…</p>}
+            {messages.isError&&<div className="chat-error" role="alert">Não foi possível carregar esta conversa.
+              <button className="secondary" onClick={()=>void messages.refetch()}>Tentar novamente</button></div>}
+            {messages.data?.map(m=>m.role==='user'?<article className="chat-user" aria-label="Sua mensagem" key={m.id}>{m.content}</article>:
+              <article className="chat-answer" aria-label="Resposta do Finance AI" key={m.id}>
+                <Suspense fallback={<div className="chat-plain">{m.content}</div>}><AnswerMarkdown text={m.content}/></Suspense>
+                {m.payload&&<FinancialFigures payload={m.payload}/>}
+                <div className="chat-actions">
+                  <button className="icon" title={copied===m.id?'Copiado':'Copiar resposta'} aria-label="Copiar resposta" onClick={()=>void copy(m)}>{copied===m.id?<Check size={15}/>:<Copy size={15}/>}</button>
+                  {m.payload?.model&&<details><summary className="icon" title="Detalhes da resposta" aria-label="Detalhes da resposta"><Info size={15}/></summary>
+                    <span>{m.payload.provider==='native'?'Modo local':m.payload.provider} · {m.payload.model}</span></details>}
+                  <span className="chat-copy-status" role="status">{copied===m.id?'Copiado':''}</span>
+                  {m.payload?.links?.map(l=><button key={l.route} className="chat-link" onClick={()=>{
+                    if(data&&(l.route==='finance-ai/compra'||l.route==='finance-ai/meta')){
+                      setTool(undefined);setToolMessage(toolMessage===m.id?undefined:m.id);
+                    }else navigate(l.route);
+                  }}>{l.label}<ArrowUpRight size={13}/></button>)}
+                </div>
+                {data&&toolMessage===m.id&&(m.payload?.links?.some(l=>l.route==='finance-ai/meta')?<GoalSimulator data={data}/>:
+                  <PurchaseSimulator {...{data,income,reminders}} expanded hint={messages.data?.filter(item=>item.role==='user'&&item.created_at<=m.created_at).at(-1)?.content}/>)}
+              </article>)}
+            {pendingMessage&&<article className="chat-user" aria-label="Sua mensagem">{pendingMessage}</article>}
+            {busy&&<div className="chat-thinking" role="status"><AssistantMark/>Preparando resposta…</div>}
+            {!busy&&!loading&&messages.data?.length===0&&!tool&&<p className="chat-loading">Escreva a primeira mensagem desta conversa.</p>}
+            {tool&&data&&<div className="chat-tool"><button className="chat-link" onClick={()=>setTool(undefined)}><X size={14}/>Fechar simulador</button>
+              {tool==='purchase'?<PurchaseSimulator {...{data,income,reminders}} expanded/>:<GoalSimulator data={data}/>}</div>}
+          </div>
+        </div>
+        <div className="chat-dock">
+          {showLatest&&<button className="chat-latest" title="Ir para a última mensagem" aria-label="Ir para a última mensagem"
+            onClick={()=>{const list=messageList.current;if(list)list.scrollTop=list.scrollHeight;}}><ArrowDown size={16}/></button>}
+          {feedback}{composer}
+        </div>
+      </>}
+    </section>
       {(settings||firstUse)&&<Modal title={firstUse?'Como deseja conversar?':'Preferências da IA'} onClose={()=>{if(!consentBusy){setSettings(false);setFirstUse(false);}}}>
         <div className="dialog-form ai-preferences">
           {integration.isError?<div role="alert"><p>{functionError(integration.error,'Não foi possível consultar a preferência da IA.')}</p>
@@ -381,7 +455,8 @@ export default function FinanceAI({company,userId,data,navigate,compact=false,in
             <footer>{[false,true].map(enabled=><button key={String(enabled)} disabled={consentBusy||!provider} className={enabled?'primary':'secondary'} onClick={async()=>{
               if(provider&&await setConsent(enabled)){setFirstUse(false);await deliver(enabled?provider:'native');}
             }}>{enabled?'Enviar com '+providerName:'Enviar em modo local'}</button>)}</footer></>:
-            <><p>{integration.data.provider.configured===false?'O provedor selecionado precisa de uma chave nos Secrets do Supabase.':provider==='native'?'O modo local responde consultas financeiras com os dados deste espaço.':providerName+' · '+integration.data.provider.model}</p>
+            <><p className="chat-preference-mode">{external?'Processamento externo com '+providerName:'Processamento local no Finance'}</p>
+            <p>{integration.data.provider.configured===false?'O provedor selecionado precisa de uma chave nos Secrets do Supabase.':provider==='native'?'O modo local responde consultas financeiras com os dados deste espaço.':providerName+' · '+integration.data.provider.model}</p>
             {provider!=='native'&&<><label className="ai-permission"><input type="checkbox" checked={external} disabled={consentBusy} onChange={e=>void setConsent(e.target.checked)}/>
               Permitir que {providerName} processe minha conversa e os dados financeiros consultados</label>
               {consentBusy?<small role="status">Salvando sua preferência…</small>:preferenceSaved&&<small role="status">Preferência salva.</small>}
@@ -398,5 +473,5 @@ export default function FinanceAI({company,userId,data,navigate,compact=false,in
         }catch{setError('Não foi possível renomear a conversa.');}
       }}><label className="field">Título<input name="title" maxLength={120} required autoFocus defaultValue={renaming.title}/></label>
         {error&&<p className="error" role="alert">{error}</p>}<footer><button className="primary">Salvar título</button></footer></form></Modal>}
-    </section></div>;
+    </div>;
 }

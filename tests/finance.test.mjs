@@ -535,3 +535,20 @@ test('histórico da IA grava cada par em ordem e de forma atômica por titular',
   assert.equal((await messages()).rows.length, 0);
   await assert.rejects(save(personal, conversation, 'Outro titular', 'Teste'), /Conversa indisponível/);
 });
+
+test('imposto informado é editável, altera o líquido e não é copiado para o mês seguinte',async()=>{
+  await role(admin);
+  const month='2026-12-01';
+  await rpc('prepare_accounting_month',[company,month]);
+  const {professional_id}=await row('select professional_id from financas.routine_payroll where company_id=$1 and month=$2 limit 1',[company,month]);
+  const fields=[company,month,professional_id];
+  await db.query('update financas.routine_payroll set hours=null,manual_days=null,gross_input=1000,reported_tax=0 where company_id=$1 and month=$2 and professional_id=$3',fields);
+  const payroll=()=>row('select tax,estimated_tax,reported_tax,net from financas.routine_payroll_values where company_id=$1 and month=$2 and professional_id=$3',fields);
+  const first=await payroll();
+  assert.equal(Number(first.tax),0);
+  assert.ok(Number(first.estimated_tax)>0);
+  await db.query('update financas.routine_payroll set reported_tax=27 where company_id=$1 and month=$2 and professional_id=$3',fields);
+  assert.equal(Number((await payroll()).net),Number(first.net)-27);
+  await rpc('prepare_accounting_month',[company,'2027-02-01']);
+  assert.equal((await row("select reported_tax from financas.routine_payroll where company_id=$1 and month='2027-02-01' and professional_id=$2",[company,professional_id])).reported_tax,null);
+});

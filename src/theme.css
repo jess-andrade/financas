@@ -1,0 +1,41 @@
+:root {
+  color-scheme:light;
+  --bg:#f7f7f5; --side-base:#f1f1ee; --panel:#fff; --surface-raised:#fafaf9; --hover:#eeedeb;
+  --border:#deded9; --border-strong:#b4b4ae; --text:#20201f; --muted:#565652; --muted-subtle:#686862;
+  --green:#146b50; --red:#a63e40; --teal:#116d72; --amber:#80560c; --gold:#846415;
+  --blue:#38629c; --violet:#795297;
+  --shadow-panel:0 1px 2px #18181008,0 4px 14px -10px #18181026;
+  --shadow-raised:0 2px 6px #1818100d,0 14px 36px -16px #18181040;
+  --overlay:#17171566;
+  --user-accent:#e5c477; --accent:#735714; --accent-ink:#14120b; --accent-hover:#e9cc87;
+  --radius-sm:8px; --radius:12px; --radius-lg:16px;
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:24px; --space-6:32px;
+  --font-ui:'Inter Variable',Inter,system-ui,sans-serif;
+  --text-xs:.75rem; --text-sm:.875rem; --text-body:1rem; --text-title:clamp(1.5rem,2.2vw,2rem);
+  --text-value:clamp(1.05rem,1.55vw,1.46rem); --leading:1.5; --weight-medium:535; --weight-semibold:625;
+  --motion:160ms; --ease-out:cubic-bezier(.2,.7,.3,1); --glass-blur:9px;
+}
+:root[data-theme=dark] {
+  color-scheme:dark;
+  --bg:#09090b; --side-base:#0d0d0f; --panel:#111113; --surface-raised:#19191d; --hover:#202024;
+  --border:#27272a; --border-strong:#48484e; --text:#fafafa; --muted:#aaaab2; --muted-subtle:#92929b;
+  --green:#61cda4; --red:#f38b83; --teal:#61cacf; --amber:#e8b873; --gold:#e5c477;
+  --blue:#8dafe3; --violet:#bea3df; --accent:#e5c477;
+  --shadow-panel:inset 0 1px 0 #ffffff03,0 1px 2px #0002;
+  --shadow-raised:0 2px 6px #0003,0 16px 36px -16px #0009;
+  --overlay:#060608a8;
+}
+:root {
+  font-family:var(--font-ui); color:var(--text); background:var(--bg);
+  --side:var(--side-base); --side-text:var(--text); --side-muted:var(--muted);
+  --action:var(--user-accent); --action-ink:var(--accent-ink); --action-hover:var(--accent-hover);
+  --accent-soft:color-mix(in srgb,var(--user-accent) 10%,var(--panel));
+  --accent-border:color-mix(in srgb,var(--user-accent) 32%,var(--border));
+  --focus-ring:var(--accent); --hairline:color-mix(in srgb,var(--border) 74%,transparent);
+  --card-light:radial-gradient(ellipse at 0 0,color-mix(in srgb,var(--card-tone,var(--text)) 5%,transparent),transparent 70%);
+  --blue-bg:color-mix(in srgb,var(--blue) 11%,var(--panel)); --amber-bg:color-mix(in srgb,var(--amber) 12%,var(--panel));
+  --red-bg:color-mix(in srgb,var(--red) 12%,var(--panel)); --green-bg:color-mix(in srgb,var(--green) 12%,var(--panel));
+  --series-income:var(--green); --series-expense:var(--red); --series-gross:var(--blue); --series-net:var(--green);
+  --series-savings:var(--teal); --series-reserve:var(--teal); --series-extra:var(--violet); --series-goal:var(--gold);
+  --chart-grid:var(--border); --chart-axis:var(--muted); --field-bg:var(--panel);
+}
